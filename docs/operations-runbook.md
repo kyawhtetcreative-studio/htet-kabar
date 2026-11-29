@@ -2,19 +2,19 @@
 
 This runbook documents safe deployment, database, backup, and recovery procedures for the existing HTET KABAR Render stack. It contains no credentials or customer/payment records.
 
-## Existing Render stack (verified 2026-11-28)
+## Existing Render stack (verified 2026-11-29)
 
 - Web service: `htet-kabar`, Node runtime, Oregon, Free plan.
 - Database: `htet_kabar_db`, PostgreSQL 18, Oregon, Free plan.
 - The web service deploys from `main` and has automatic deploys enabled.
-- Current Render service settings still show build command `npm install`, start command `npm run start`, and no configured health-check path.
+- The Oregon web service `htet-kabar` is on the Free plan, deploys `main` automatically, and still uses build command `npm install`, start command `npm run start`, and no configured health-check path. Its latest deployment remains the older live commit `29a4ab4`; the later 2026-11-21 attempts are `update_failed`.
 - The database is marked available; its external IP allowlist is empty.
 - The Free database is scheduled to expire on **2026-12-21**. Treat this as a hard migration/backup deadline.
 - The existing service is public; the database should not be made publicly reachable.
 
 The repository's root `render.yaml` describes a separate stack with different resource names in Singapore. **Do not apply that Blueprint to the existing Oregon resources** unless a second stack is intentionally being created and reviewed.
 
-## Current deployment blocker (verified 2026-11-27)
+## Current deployment blocker (verified 2026-11-29)
 
 - The most recent successful Render deploy still runs the older `main` commit `29a4ab445d929b4ee7df8b390d7014e5cb89b0cc` from 2026-11-20.
 - Deploy attempts for later `main` commits on 2026-11-21 built successfully but the application process exited with code 1.
@@ -76,7 +76,7 @@ npm run check
 npm test
 ```
 
-The latest verified GitHub Actions run for this milestone is run [#114](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/46107738245) on 2026-11-28: `npm ci`, `npm run check`, and `npm test` passed with **83 passed, 0 failed, 0 skipped**. The integration suite covers service and payment-account audit entries against an ephemeral PostgreSQL 16 service and never connects to the Render production database.
+The latest verified GitHub Actions run is [#46224176093](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/46224176093) on 2026-11-29: `npm ci`, `npm run check`, and `npm test` passed with **100 passed, 0 failed, 0 skipped**. The ephemeral PostgreSQL 16 integration suite includes website-settings audit entries, verifies image URLs/data are excluded from audit snapshots, and never connects to the Render production database.
 
 ## Database migration tracking
 
