@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const { createServer } = require('node:net');
 const { randomBytes } = require('node:crypto');
@@ -35,6 +36,56 @@ async function stopProcess(child) {
   }
 }
 
+async function verifyReferenceSchemaSnapshot(pool, suffix) {
+  const schemaName = 'htet_kabar_snapshot_' + suffix;
+  const quotedSchema = '"' + schemaName + '"';
+  const client = await pool.connect();
+  try {
+    await client.query('CREATE SCHEMA ' + quotedSchema);
+    await client.query('SET search_path TO ' + quotedSchema);
+    const snapshotSql = fs.readFileSync(path.join(root, 'database', 'schema.sql'), 'utf8');
+    await client.query(snapshotSql);
+
+    const tables = await client.query(
+      "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name"
+    );
+    assert.deepEqual(tables.rows.map(row => row.table_name), [
+      'admin_audit_logs', 'admins', 'customers', 'orders', 'payment_accounts',
+      'payments', 'schema_migrations', 'services', 'site_settings'
+    ]);
+
+    const constraints = await client.query(
+      'SELECT conname FROM pg_constraint WHERE conrelid = $1::regclass',
+      [schemaName + '.admin_audit_logs']
+    );
+    const constraintNames = new Set(constraints.rows.map(row => row.conname));
+    for (const name of [
+      'admin_audit_logs_action_check',
+      'admin_audit_logs_entity_type_check',
+      'admin_audit_logs_entity_action_check'
+    ]) assert.ok(constraintNames.has(name), 'Missing reference-schema constraint: ' + name);
+
+    const paymentColumns = await client.query(
+      "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'payments'"
+    );
+    const paymentTypes = new Map(paymentColumns.rows.map(row => [row.column_name, row.data_type]));
+    assert.equal(paymentTypes.get('paid_date'), 'date');
+    assert.equal(paymentTypes.get('paid_time'), 'time without time zone');
+    assert.equal(paymentTypes.get('receipt_data'), 'bytea');
+
+    await client.query(
+      "INSERT INTO admin_audit_logs(action, entity_type, entity_id) VALUES ('site_settings.updated', 'site_settings', 'global')"
+    );
+    await assert.rejects(client.query(
+      "INSERT INTO admin_audit_logs(action, entity_type, entity_id) VALUES ('payment.reviewed', 'site_settings', 'global')"
+    ));
+  } finally {
+    try { await client.query('RESET search_path'); } catch {}
+    try { await client.query('DROP SCHEMA IF EXISTS ' + quotedSchema + ' CASCADE'); } catch {}
+    client.release();
+  }
+}
+
 test('PostgreSQL order and manual payment workflow', {
   skip: !enabled && 'Set RUN_DB_INTEGRATION_TESTS=1 with the dedicated local test database.',
   timeout: 120000
@@ -49,6 +100,7 @@ test('PostgreSQL order and manual payment workflow', {
   await pool.query('SELECT 1');
 
   const suffix = randomBytes(6).toString('hex');
+  await verifyReferenceSchemaSnapshot(pool, suffix);
   const email = 'integration-' + suffix + '@example.invalid';
   const password = randomBytes(24).toString('base64url');
   const jwtSecret = randomBytes(48).toString('base64url');

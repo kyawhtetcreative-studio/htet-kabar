@@ -80,6 +80,8 @@ The latest verified GitHub Actions run is [#46224176093](https://github.com/kyaw
 
 ## Database migration tracking
 
+- `database/schema.sql` is a consolidated reference snapshot for a fresh database. It is not the production upgrade path; use the numbered, checksum-tracked migration files for existing databases.
+- CI executes the reference snapshot in a disposable PostgreSQL schema and verifies the final table set, receipt column types, and audit constraints. This catches drift between the snapshot and the runtime migrations without touching the application test schema or production data.
 - The server applies the numbered files in database/migrations before opening the HTTP listener. A migration failure stops startup; the application does not serve API traffic with a partially migrated schema.
 - The runner stores version, filename, SHA-256 checksum, and applied_at in PostgreSQL table schema_migrations.
 - A session-level PostgreSQL advisory lock serializes migration runs across server instances and the CLI. Each migration and its ledger entry are committed in one transaction.
