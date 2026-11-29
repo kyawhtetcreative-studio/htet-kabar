@@ -73,8 +73,39 @@ async function verifyReferenceSchemaSnapshot(pool, suffix) {
     assert.equal(paymentTypes.get('paid_time'), 'time without time zone');
     assert.equal(paymentTypes.get('receipt_data'), 'bytea');
 
-    await client.query(
-      "INSERT INTO admin_audit_logs(action, entity_type, entity_id) VALUES ('site_settings.updated', 'site_settings', 'global')"
+    const triggerRows = await client.query(
+      "SELECT tgname FROM pg_trigger WHERE tgrelid = $1::regclass AND NOT tgisinternal",
+      [schemaName + '.admin_audit_logs']
+    );
+    const triggerNames = new Set(triggerRows.rows.map(row => row.tgname));
+    for (const name of ['admin_audit_logs_prevent_row_mutation', 'admin_audit_logs_prevent_truncate']) {
+      assert.ok(triggerNames.has(name), 'Missing append-only audit trigger: ' + name);
+    }
+
+    const snapshotAdmin = await client.query(
+      'INSERT INTO admins(email, password_hash) VALUES($1, $2) RETURNING id',
+      ['snapshot-' + suffix + '@example.invalid', 'test-only-placeholder']
+    );
+    const snapshotAudit = await client.query(
+      "INSERT INTO admin_audit_logs(admin_id, action, entity_type, entity_id) VALUES($1, 'site_settings.updated', 'site_settings', 'global') RETURNING id",
+      [snapshotAdmin.rows[0].id]
+    );
+    const snapshotAuditId = snapshotAudit.rows[0].id;
+    await assert.rejects(
+      client.query("UPDATE admin_audit_logs SET note = 'tampered' WHERE id = $1", [snapshotAuditId]),
+      /admin_audit_logs is append-only/
+    );
+    await assert.rejects(
+      client.query('DELETE FROM admin_audit_logs WHERE id = $1', [snapshotAuditId]),
+      /admin_audit_logs is append-only/
+    );
+    await assert.rejects(
+      client.query('TRUNCATE TABLE admin_audit_logs'),
+      /admin_audit_logs is append-only/
+    );
+    await assert.rejects(
+      client.query('DELETE FROM admins WHERE id = $1', [snapshotAdmin.rows[0].id]),
+      /admin_audit_logs_admin_id_fkey/
     );
     await assert.rejects(client.query(
       "INSERT INTO admin_audit_logs(action, entity_type, entity_id) VALUES ('payment.reviewed', 'site_settings', 'global')"
@@ -186,11 +217,11 @@ test('PostgreSQL order and manual payment workflow', {
     await waitForHealth();
 
     const migrationRows = await pool.query('SELECT version, filename, checksum FROM schema_migrations ORDER BY version');
-    assert.deepEqual(migrationRows.rows.map(row => Number(row.version)), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(migrationRows.rows.map(row => Number(row.version)), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.ok(migrationRows.rows.every(row => /^[a-f0-9]{64}$/.test(row.checksum)));
     const migrationRerun = await runMigrations(pool);
     assert.deepEqual(migrationRerun.applied, []);
-    assert.equal(migrationRerun.skipped.length, 7);
+    assert.equal(migrationRerun.skipped.length, 8);
 
     const anonymous = await api('/api/admin/orders');
     assert.equal(anonymous.response.status, 401);
@@ -552,6 +583,29 @@ test('PostgreSQL order and manual payment workflow', {
     const serviceDisabledEvents = auditFeed.data.filter(item => item.action === 'service.disabled' && item.entity_id === String(serviceId));
     assert.equal(serviceDisabledEvents.length, 1, 'Repeated service deactivation should be idempotent.');
 
+    const immutableAuditRows = await pool.query(
+      'SELECT id FROM admin_audit_logs WHERE admin_id = $1 ORDER BY id LIMIT 1',
+      [adminId]
+    );
+    assert.ok(immutableAuditRows.rows[0], 'The runtime migration should retain admin audit entries.');
+    const immutableAuditId = immutableAuditRows.rows[0].id;
+    await assert.rejects(
+      pool.query("UPDATE admin_audit_logs SET note = 'tampered' WHERE id = $1", [immutableAuditId]),
+      /admin_audit_logs is append-only/
+    );
+    await assert.rejects(
+      pool.query('DELETE FROM admin_audit_logs WHERE id = $1', [immutableAuditId]),
+      /admin_audit_logs is append-only/
+    );
+    await assert.rejects(
+      pool.query('TRUNCATE TABLE admin_audit_logs'),
+      /admin_audit_logs is append-only/
+    );
+    await assert.rejects(
+      pool.query('DELETE FROM admins WHERE id = $1', [adminId]),
+      /admin_audit_logs_admin_id_fkey/
+    );
+
     const logout = await api('/api/admin/logout', { method: 'POST', cookie });
     assert.equal(logout.response.status, 200);
     assert.match(logout.response.headers.get('set-cookie') || '', /Max-Age=0/i);
@@ -567,8 +621,7 @@ test('PostgreSQL order and manual payment workflow', {
       if (serviceId) await pool.query('DELETE FROM services WHERE id = $1', [serviceId]);
       if (createdAccountId) await pool.query('DELETE FROM payment_accounts WHERE id = $1', [createdAccountId]);
       if (auditAccountId) await pool.query('DELETE FROM payment_accounts WHERE id = $1', [auditAccountId]);
-      if (adminId) await pool.query('DELETE FROM admin_audit_logs WHERE admin_id = $1', [adminId]);
-      await pool.query('DELETE FROM admins WHERE email = $1', [email]);
+      // Audit history is append-only; retain this synthetic admin identity in the disposable test database.
     } catch {
       // The CI database is disposable; cleanup must never target a non-test database.
     }

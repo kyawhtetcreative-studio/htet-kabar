@@ -85,10 +85,10 @@ The latest verified GitHub Actions run is [#46224176093](https://github.com/kyaw
 - The server applies the numbered files in database/migrations before opening the HTTP listener. A migration failure stops startup; the application does not serve API traffic with a partially migrated schema.
 - The runner stores version, filename, SHA-256 checksum, and applied_at in PostgreSQL table schema_migrations.
 - A session-level PostgreSQL advisory lock serializes migration runs across server instances and the CLI. Each migration and its ledger entry are committed in one transaction.
-- Existing databases that have no ledger will run the idempotent migrations 001–007 once and then record their checksums. The runner does not drop tables or truncate customer/order/payment data.
+- Existing databases that have no ledger will run the idempotent migrations 001–008 once and then record their checksums. The runner does not drop tables or truncate customer/order/payment data.
 - To apply pending migrations manually, run npm run db:migrate with DATABASE_URL set in an untracked local .env. Confirm the target database first. For production, take and verify a backup and obtain release approval before running this command.
 - Never edit or rename a migration after it has been recorded. Add a new, higher-numbered migration; checksum drift or a missing applied file causes startup to fail with an actionable error.
-- The integration test confirms all seven current migrations are recorded and a second run skips them. CI uses only its disposable PostgreSQL database, never the Render database.
+- The integration test confirms all eight current migrations are recorded and a second run skips them. CI uses only its disposable PostgreSQL database, never the Render database.
 
 ## Backup and recovery
 
@@ -112,7 +112,7 @@ The current Free PostgreSQL plan does not provide a durable production backup/re
 
 - Admin service create/update/deactivate and payment-account create/update/deactivate operations are recorded in `admin_audit_logs` in the same database transaction as the underlying change.
 - The audit snapshot stores service/package names and prices. Payment-account snapshots store only the last four characters of the account number; they never store the full receiving account number.
-- Migration 006 extends service and payment-account audit constraints; migration 007 adds website-settings audit support. The checksum-verifying runner applies both once. For manually managed SQL environments, apply `database/migrations/006_catalog_and_payment_account_audit.sql` and then `database/migrations/007_site_settings_audit.sql` after migration 005.
+- Migration 006 extends service and payment-account audit constraints; migration 007 adds website-settings audit support; migration 008 makes audit history append-only. The checksum-verifying runner applies them once. For manually managed SQL environments, apply migrations 005, 006, 007, and 008 in order.
 - Repeated no-op updates/deactivations do not create duplicate audit entries. Audit insert failures roll back the associated admin change.
 
 ## Website settings audit history
@@ -122,6 +122,14 @@ The current Free PostgreSQL plan does not provide a durable production backup/re
 - Image audit snapshots record only whether an image is present, its source type, and its text length. They never store remote URLs, query parameters, base64 data, or image bytes. Text settings are included in before/after snapshots because they are public website content.
 - Partial updates are supported; unchanged values do not produce duplicate audit entries. A table lock serializes concurrent site-settings writes, and an audit insert failure rolls the whole settings update back.
 - Migration 007 extends the audit action/entity constraints without deleting existing audit history.
+
+## Audit log integrity
+
+- Migration 008 adds PostgreSQL triggers that reject UPDATE and DELETE on individual audit rows and reject TRUNCATE of the audit table.
+- The audit-log foreign key now uses ON DELETE RESTRICT, so an administrator identity cannot be deleted while historical audit records reference it. Retain or deactivate administrator accounts rather than deleting identities with audit history.
+- Audit inserts remain available to the application and are written in the same transaction as the administrative change. If an audit insert fails, the associated mutation rolls back.
+- Both the fresh-database reference snapshot and the numbered migration path are integration-tested for UPDATE, DELETE, TRUNCATE, and administrator-deletion protection.
+- This is defense against accidental or ordinary SQL mutation, not protection against a database owner or superuser deliberately disabling triggers or altering schema. Restrict database-owner credentials and keep encrypted backups outside the application account.
 
 ## Payment and order safety
 

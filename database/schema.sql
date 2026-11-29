@@ -107,7 +107,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS payment_accounts_one_active_method_uidx
 
 CREATE TABLE IF NOT EXISTS admin_audit_logs (
   id BIGSERIAL PRIMARY KEY,
-  admin_id INTEGER REFERENCES admins(id) ON DELETE SET NULL,
+  admin_id INTEGER REFERENCES admins(id) ON DELETE RESTRICT,
   action TEXT NOT NULL CONSTRAINT admin_audit_logs_action_check CHECK (
     action IN (
       'order.status_changed',
@@ -141,3 +141,25 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
 CREATE INDEX IF NOT EXISTS admin_audit_logs_created_idx ON admin_audit_logs(id DESC);
 CREATE INDEX IF NOT EXISTS admin_audit_logs_entity_idx
   ON admin_audit_logs(entity_type, entity_id, id DESC);
+
+-- Append-only protection for administrative audit history.
+CREATE OR REPLACE FUNCTION prevent_admin_audit_log_mutation()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  RAISE EXCEPTION 'admin_audit_logs is append-only'
+    USING ERRCODE = '55000';
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER admin_audit_logs_prevent_row_mutation
+  BEFORE UPDATE OR DELETE ON admin_audit_logs
+  FOR EACH ROW
+  EXECUTE FUNCTION prevent_admin_audit_log_mutation();
+
+CREATE TRIGGER admin_audit_logs_prevent_truncate
+  BEFORE TRUNCATE ON admin_audit_logs
+  FOR EACH STATEMENT
+  EXECUTE FUNCTION prevent_admin_audit_log_mutation();
