@@ -18,7 +18,7 @@ The repository's root `render.yaml` describes a separate stack with different re
 
 - The most recent successful Render deploy still runs the older `main` commit `29a4ab445d929b4ee7df8b390d7014e5cb89b0cc` from 2026-11-20.
 - Deploy attempts for later `main` commits on 2026-11-21 built successfully but the application process exited with code 1.
-- The latest available application logs (2026-11-27 06:26 UTC) show the service starting in static-preview mode because database/admin secret configuration is missing. The static page may respond, but API data features are unavailable; do not treat this as a healthy production backend.
+- The latest available application logs (2026-11-28 14:32 UTC) show the service starting in static-preview mode because database/admin secret configuration is missing. The static page may respond, but API data features are unavailable; do not treat this as a healthy production backend.
 
 The backend requires:
 
@@ -83,10 +83,10 @@ The latest verified GitHub Actions run for this milestone is run [#114](https://
 - The server applies the numbered files in database/migrations before opening the HTTP listener. A migration failure stops startup; the application does not serve API traffic with a partially migrated schema.
 - The runner stores version, filename, SHA-256 checksum, and applied_at in PostgreSQL table schema_migrations.
 - A session-level PostgreSQL advisory lock serializes migration runs across server instances and the CLI. Each migration and its ledger entry are committed in one transaction.
-- Existing databases that have no ledger will run the idempotent migrations 001–006 once and then record their checksums. The runner does not drop tables or truncate customer/order/payment data.
+- Existing databases that have no ledger will run the idempotent migrations 001–007 once and then record their checksums. The runner does not drop tables or truncate customer/order/payment data.
 - To apply pending migrations manually, run npm run db:migrate with DATABASE_URL set in an untracked local .env. Confirm the target database first. For production, take and verify a backup and obtain release approval before running this command.
 - Never edit or rename a migration after it has been recorded. Add a new, higher-numbered migration; checksum drift or a missing applied file causes startup to fail with an actionable error.
-- The integration test confirms all six current migrations are recorded and a second run skips them. CI uses only its disposable PostgreSQL database, never the Render database.
+- The integration test confirms all seven current migrations are recorded and a second run skips them. CI uses only its disposable PostgreSQL database, never the Render database.
 
 ## Backup and recovery
 
@@ -110,8 +110,16 @@ The current Free PostgreSQL plan does not provide a durable production backup/re
 
 - Admin service create/update/deactivate and payment-account create/update/deactivate operations are recorded in `admin_audit_logs` in the same database transaction as the underlying change.
 - The audit snapshot stores service/package names and prices. Payment-account snapshots store only the last four characters of the account number; they never store the full receiving account number.
-- The application upgrades the audit CHECK constraints idempotently at startup. For manually managed SQL environments, apply `database/migrations/006_catalog_and_payment_account_audit.sql` after migration 005.
+- Migration 006 extends service and payment-account audit constraints; migration 007 adds website-settings audit support. The checksum-verifying runner applies both once. For manually managed SQL environments, apply `database/migrations/006_catalog_and_payment_account_audit.sql` and then `database/migrations/007_site_settings_audit.sql` after migration 005.
 - Repeated no-op updates/deactivations do not create duplicate audit entries. Audit insert failures roll back the associated admin change.
+
+## Website settings audit history
+
+- Admin updates to brand name, logo, announcement, post title/body, and post image are written to admin_audit_logs in the same PostgreSQL transaction as the setting changes.
+- The update route validates an allowlist of keys and string values, enforces field-specific limits, accepts only credential-free HTTPS image URLs or canonical PNG/JPEG/WebP data URLs, and checks uploaded image signatures and the 1 MiB binary limit.
+- Image audit snapshots record only whether an image is present, its source type, and its text length. They never store remote URLs, query parameters, base64 data, or image bytes. Text settings are included in before/after snapshots because they are public website content.
+- Partial updates are supported; unchanged values do not produce duplicate audit entries. A table lock serializes concurrent site-settings writes, and an audit insert failure rolls the whole settings update back.
+- Migration 007 extends the audit action/entity constraints without deleting existing audit history.
 
 ## Payment and order safety
 

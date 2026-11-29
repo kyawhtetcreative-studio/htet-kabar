@@ -60,6 +60,8 @@ test('PostgreSQL order and manual payment workflow', {
   let createdAccountId = null;
   let auditAccountId = null;
   let adminId = null;
+  let originalSiteSettings = null;
+  const siteSettingKeys = ['brand_name', 'logo_url', 'announcement', 'post_title', 'post_body', 'post_image_url'];
   let cookie = null;
   let output = '';
 
@@ -132,11 +134,11 @@ test('PostgreSQL order and manual payment workflow', {
     await waitForHealth();
 
     const migrationRows = await pool.query('SELECT version, filename, checksum FROM schema_migrations ORDER BY version');
-    assert.deepEqual(migrationRows.rows.map(row => Number(row.version)), [1, 2, 3, 4, 5, 6]);
+    assert.deepEqual(migrationRows.rows.map(row => Number(row.version)), [1, 2, 3, 4, 5, 6, 7]);
     assert.ok(migrationRows.rows.every(row => /^[a-f0-9]{64}$/.test(row.checksum)));
     const migrationRerun = await runMigrations(pool);
     assert.deepEqual(migrationRerun.applied, []);
-    assert.equal(migrationRerun.skipped.length, 6);
+    assert.equal(migrationRerun.skipped.length, 7);
 
     const anonymous = await api('/api/admin/orders');
     assert.equal(anonymous.response.status, 401);
@@ -154,6 +156,42 @@ test('PostgreSQL order and manual payment workflow', {
     assert.match(cookie, /^hk_admin=/);
     assert.equal((await api('/api/admin/me', { cookie })).response.status, 200);
     adminId = (await pool.query('SELECT id FROM admins WHERE email=$1',[email])).rows[0].id;
+
+    originalSiteSettings = (await pool.query('SELECT key,value FROM site_settings WHERE key=ANY($1::text[])', [siteSettingKeys])).rows;
+    const originalSettingsMap = new Map(originalSiteSettings.map(item => [item.key, item.value]));
+    const invalidSiteSettings = await api('/api/admin/site-settings', { method: 'PUT', cookie, body: { brand_name: 42 } });
+    assert.equal(invalidSiteSettings.response.status, 400);
+    const siteSettingsPayload = {
+      brand_name: 'HTET KABAR Integration',
+      logo_url: 'https://assets.example.invalid/logo.png?token=private-ci-token',
+      announcement: 'Integration announcement',
+      post_title: 'Integration news',
+      post_body: 'Temporary public-site content for the isolated test database.',
+      post_image_url: 'data:image/png;base64,' + pngFixture
+    };
+    const siteSettingsUpdate = await api('/api/admin/site-settings', { method: 'PUT', cookie, body: siteSettingsPayload });
+    assert.equal(siteSettingsUpdate.response.status, 200, siteSettingsUpdate.raw);
+    assert.equal(siteSettingsUpdate.data.unchanged, false);
+    const savedSiteSettings = await api('/api/admin/site-settings', { cookie });
+    assert.equal(savedSiteSettings.response.status, 200);
+    assert.equal(savedSiteSettings.data.brand_name, siteSettingsPayload.brand_name);
+    assert.equal(savedSiteSettings.data.post_body, siteSettingsPayload.post_body);
+    let siteSettingsAudit = await api('/api/admin/audit-logs?limit=100', { cookie });
+    const siteSettingsEvent = siteSettingsAudit.data.find(item => item.action === 'site_settings.updated' && item.entity_id === 'global');
+    assert.ok(siteSettingsEvent, 'Updating website settings should create an audit entry.');
+    assert.equal(siteSettingsEvent.entity_type, 'site_settings');
+    assert.equal(siteSettingsEvent.before_state.brand_name, originalSettingsMap.get('brand_name') || '');
+    assert.equal(siteSettingsEvent.after_state.brand_name, siteSettingsPayload.brand_name);
+    assert.deepEqual(siteSettingsEvent.after_state.logo_url, { present: true, source: 'https', length: siteSettingsPayload.logo_url.length });
+    assert.deepEqual(siteSettingsEvent.after_state.post_image_url, { present: true, source: 'upload', length: siteSettingsPayload.post_image_url.length });
+    assert.equal(JSON.stringify(siteSettingsEvent.after_state).includes('private-ci-token'), false);
+    assert.equal(JSON.stringify(siteSettingsEvent.after_state).includes(pngFixture), false);
+    const siteSettingsAuditCount = siteSettingsAudit.data.filter(item => item.action === 'site_settings.updated').length;
+    const repeatedSiteSettingsUpdate = await api('/api/admin/site-settings', { method: 'PUT', cookie, body: siteSettingsPayload });
+    assert.equal(repeatedSiteSettingsUpdate.response.status, 200);
+    assert.equal(repeatedSiteSettingsUpdate.data.unchanged, true);
+    siteSettingsAudit = await api('/api/admin/audit-logs?limit=100', { cookie });
+    assert.equal(siteSettingsAudit.data.filter(item => item.action === 'site_settings.updated').length, siteSettingsAuditCount);
     assert.equal((await api('/api/admin/audit-logs?limit=101', { cookie })).response.status, 400);
     const invalidReviewId = await api('/api/admin/payments/not-a-number/review', { method: 'PATCH', cookie, body: { status: 'approved' } });
     assert.equal(invalidReviewId.response.status, 400);
@@ -469,6 +507,10 @@ test('PostgreSQL order and manual payment workflow', {
   } finally {
     await stopProcess(child);
     try {
+      if (originalSiteSettings) {
+        await pool.query('DELETE FROM site_settings WHERE key=ANY($1::text[])', [siteSettingKeys]);
+        for (const setting of originalSiteSettings) await pool.query('INSERT INTO site_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()', [setting.key, setting.value]);
+      }
       if (orderCodes.length) await pool.query('DELETE FROM orders WHERE order_code = ANY($1::text[])', [orderCodes]);
       if (serviceId) await pool.query('DELETE FROM services WHERE id = $1', [serviceId]);
       if (createdAccountId) await pool.query('DELETE FROM payment_accounts WHERE id = $1', [createdAccountId]);

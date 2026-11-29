@@ -13,6 +13,7 @@ const {parseCookieHeader,checkOrigin}=require('./lib/request-security');
 const {validateServiceInput}=require('./lib/service-validation');
 const {validatePaymentInput}=require('./lib/payment-validation');
 const {validatePaymentAccountInput}=require('./lib/payment-account-validation');
+const {validateSiteSettingsInput}=require('./lib/site-settings-validation');
 const {validatePaymentReceipt}=require('./lib/payment-receipt');
 const {validateOrderStatusTransition}=require('./lib/order-status');
 const {runMigrations}=require('./lib/migrations');
@@ -58,7 +59,25 @@ async function seedInitialData(){
 }
 app.get('/api/site-settings',async(req,res)=>{try{const rows=(await pool.query("SELECT key,value FROM site_settings WHERE key IN ('brand_name','logo_url','announcement','post_title','post_body','post_image_url')")).rows;res.json(Object.fromEntries(rows.map(x=>[x.key,x.value])));}catch{res.json({});}});
 app.get('/api/admin/site-settings',requireAdmin,async(req,res)=>{try{const rows=(await pool.query('SELECT key,value FROM site_settings')).rows;res.json(Object.fromEntries(rows.map(x=>[x.key,x.value])));}catch{res.status(500).json({error:'Site settings မရပါ။'});}});
-app.put('/api/admin/site-settings',requireAdmin,sameOrigin,async(req,res)=>{const keys=['brand_name','logo_url','announcement','post_title','post_body','post_image_url'];const values=req.body||{};for(const k of keys){const v=String(values[k]||'');if(v.length>(['logo_url','post_image_url'].includes(k)?1400000:k==='post_body'?5000:k==='announcement'?1000:500))return res.status(400).json({error:'စာသားအရှည်ကန့်သတ်ချက် ကျော်နေပါသည်။'});if(['logo_url','post_image_url'].includes(k)&&v&&!(/^https:\/\//i.test(v)||/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i.test(v)))return res.status(400).json({error:'ပုံ URL သည် HTTPS သို့မဟုတ် PNG/JPG/WebP Upload ဖြစ်ရပါမည်။'});if(['logo_url','post_image_url'].includes(k)&&v.startsWith('data:')&&v.length>1400000)return res.status(400).json({error:'ပုံအရွယ်အစား 1MB ထက်နည်းရပါမည်။'});}try{for(const k of keys)await pool.query('INSERT INTO site_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()',[k,String(values[k]||'')]);res.json({ok:true});}catch{res.status(500).json({error:'Settings သိမ်းဆည်းမရပါ။'});}});
+app.put('/api/admin/site-settings',requireAdmin,sameOrigin,async(req,res)=>{
+ const validation=validateSiteSettingsInput(req.body);
+ if(!validation.ok)return res.status(400).json({error:validation.error});
+ const values=validation.value,keys=Object.keys(values);
+ try{
+  const result=await runAdminTransaction(async client=>{
+   await client.query('LOCK TABLE site_settings IN SHARE ROW EXCLUSIVE MODE');
+   const currentRows=(await client.query('SELECT key,value FROM site_settings WHERE key=ANY($1::text[]) ORDER BY key',[keys])).rows;
+   const currentMap=new Map(currentRows.map(row=>[row.key,row.value]));
+   const before=Object.fromEntries(keys.map(key=>[key,currentMap.get(key)||'']));
+   const after={...before,...values};
+   if(!keys.some(key=>before[key]!==after[key]))return {ok:true,unchanged:true};
+   for(const key of keys)await client.query('INSERT INTO site_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()',[key,values[key]]);
+   await insertAdminAuditLog(client,req.admin.adminId,'site_settings.updated','site_settings','global',auditSiteSettingsState(before),auditSiteSettingsState(after));
+   return {ok:true,unchanged:false};
+  });
+  res.json(result);
+ }catch{return res.status(500).json({error:'Settings သိမ်းဆည်းမရပါ။'});}
+});
 function requireAdmin(req,res,next){const token=req.cookies.hk_admin;if(!token)return res.status(401).json({error:'Admin login ဝင်ရန်လိုအပ်ပါသည်။'});try{req.admin=jwt.verify(token,SECRET);next();}catch{return res.status(401).json({error:'Login session သက်တမ်းကုန်ပါပြီ။'});}}
 function sameOrigin(req,res,next){const check=checkOrigin(req.get('origin'),req.get('host'),req.protocol);if(!check.ok){const messages={missing:'Origin header လိုအပ်ပါသည်။',invalid:'Origin မမှန်ပါ။',mismatch:'Cross-origin request ပိတ်ထားပါသည်။'};return res.status(403).json({error:messages[check.reason]||'Origin မမှန်ပါ။'});}next();}
 function publicService(s){return {...s,packages:typeof s.packages==='string'?JSON.parse(s.packages):s.packages};}
@@ -80,6 +99,14 @@ function auditPaymentAccountState(row){
   account_number_last4:compact.length>=4?compact.slice(-4):'***',
   instructions:row.instructions||'',active:Boolean(row.active),display_order:Number(row.display_order),
  };
+}
+function auditSiteSettingsState(values){
+ const imageKeys=new Set(['logo_url','post_image_url']);
+ return Object.fromEntries(Object.entries(values||{}).map(([key,value])=>{
+  const text=String(value??'');
+  if(imageKeys.has(key))return [key,{present:Boolean(text),source:!text?'empty':text.startsWith('data:')?'upload':'https',length:text.length}];
+  return [key,text];
+ }));
 }
 async function runAdminTransaction(work){
  const client=await pool.connect();
