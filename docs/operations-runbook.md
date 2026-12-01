@@ -158,3 +158,12 @@ Before a production release:
 ## AI agent integration status
 
 Gemini AI and n8n integration, agent permissions, tool execution, and the Admin AI Control Center are **planned, not implemented or verified** in this run. The proposed security boundaries, task lifecycle, data model, API surface, and rollout sequence are documented in `docs/ai-agent-architecture.md`; that file is a design proposal only. Implement agents only after the backend/database and release foundations are stable. Require explicit admin approval for payments, refunds, credential changes, destructive database actions, and production deployments.
+
+
+## JWT session role separation
+
+- The admin cookie `hk_admin` accepts only HS256-signed claims containing a positive integer `adminId`, with no `customerId` or mobile `tokenType` claim.
+- The web customer cookie `hk_customer` accepts only HS256-signed claims containing a positive integer `customerId`, with no `adminId` and no mobile `tokenType` claim.
+- These checks prevent a valid customer or mobile access token from being copied into the admin cookie, and prevent an admin token from being reused as a customer cookie.
+- Existing web admin and Google customer sessions keep their current claim shape, so this guard does not require a forced logout. Tokens remain signed with the private `JWT_SECRET`; never expose or reuse that secret outside the server.
+- Keep role-separation tests in `test/auth-claims.test.js` and the PostgreSQL integration suite. Any future token format or provider must update the guards and tests deliberately.

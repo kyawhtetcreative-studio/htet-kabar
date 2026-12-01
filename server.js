@@ -4,6 +4,7 @@ const express=require('express');
 const path=require('node:path');
 const bcrypt=require('bcryptjs');
 const jwt=require('jsonwebtoken');
+const {isAdminSessionClaims,isCustomerSessionClaims}=require('./lib/auth-claims');
 const {Pool}=require('pg');
 const helmet=require('helmet');
 const {rateLimit}=require('express-rate-limit');
@@ -79,7 +80,16 @@ app.put('/api/admin/site-settings',requireAdmin,sameOrigin,async(req,res)=>{
   res.json(result);
  }catch{return res.status(500).json({error:'Settings သိမ်းဆည်းမရပါ။'});}
 });
-function requireAdmin(req,res,next){const token=req.cookies.hk_admin;if(!token)return res.status(401).json({error:'Admin login ဝင်ရန်လိုအပ်ပါသည်။'});try{req.admin=jwt.verify(token,SECRET);next();}catch{return res.status(401).json({error:'Login session သက်တမ်းကုန်ပါပြီ။'});}}
+function requireAdmin(req,res,next){
+ const token=req.cookies.hk_admin;
+ if(!token)return res.status(401).json({error:'Admin login ဝင်ရန်လိုအပ်ပါသည်။'});
+ try{
+  const claims=jwt.verify(token,SECRET,{algorithms:['HS256']});
+  if(!isAdminSessionClaims(claims))return res.status(401).json({error:'Admin session မမှန်ပါ။'});
+  req.admin=claims;
+  next();
+ }catch{return res.status(401).json({error:'Login session သက်တမ်းကုန်ပါပြီ။'});}
+}
 function sameOrigin(req,res,next){const check=checkOrigin(req.get('origin'),req.get('host'),req.protocol);if(!check.ok){const messages={missing:'Origin header လိုအပ်ပါသည်။',invalid:'Origin မမှန်ပါ။',mismatch:'Cross-origin request ပိတ်ထားပါသည်။'};return res.status(403).json({error:messages[check.reason]||'Origin မမှန်ပါ။'});}next();}
 function publicService(s){return {...s,packages:typeof s.packages==='string'?JSON.parse(s.packages):s.packages};}
 
@@ -163,7 +173,16 @@ app.get('/auth/google/callback',customerAuthLimit,async(req,res)=>{
   res.redirect('/?login=success');
  }catch(e){res.redirect('/?login=failed');}
 });
-function requireCustomer(req,res,next){const token=req.cookies.hk_customer;if(!token)return res.status(401).json({error:'Customer login ဝင်ရန်လိုအပ်ပါသည်။'});try{req.customer=jwt.verify(token,SECRET);next();}catch{return res.status(401).json({error:'Customer session သက်တမ်းကုန်ပါပြီ။'});}}
+function requireCustomer(req,res,next){
+ const token=req.cookies.hk_customer;
+ if(!token)return res.status(401).json({error:'Customer login ဝင်ရန်လိုအပ်ပါသည်။'});
+ try{
+  const claims=jwt.verify(token,SECRET,{algorithms:['HS256']});
+  if(!isCustomerSessionClaims(claims))return res.status(401).json({error:'Customer session မမှန်ပါ။'});
+  req.customer=claims;
+  next();
+ }catch{return res.status(401).json({error:'Customer session သက်တမ်းကုန်ပါပြီ။'});}
+}
 app.get('/api/customer/me',requireCustomer,async(req,res)=>{try{const c=(await pool.query('SELECT id,provider,email,name,avatar_url FROM customers WHERE id=$1',[req.customer.customerId])).rows[0];if(!c)return res.status(401).json({error:'Customer account မတွေ့ပါ။'});res.setHeader('Cache-Control','no-store');res.json(c);}catch{res.status(500).json({error:'Customer account ရယူမရပါ။'});}});
 app.post('/api/customer/logout',sameOrigin,(req,res)=>{res.setHeader('Set-Cookie',`hk_customer=; ${cookieOpts(0)}`);res.setHeader('Cache-Control','no-store');res.json({ok:true});});
 

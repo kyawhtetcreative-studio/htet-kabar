@@ -8,6 +8,7 @@ const { createServer } = require('node:net');
 const { randomBytes } = require('node:crypto');
 const path = require('node:path');
 const { Pool } = require('pg');
+const jwt = require('jsonwebtoken');
 const { runMigrations } = require('../lib/migrations');
 
 const root = path.resolve(__dirname, '..');
@@ -143,6 +144,7 @@ test('PostgreSQL order and manual payment workflow', {
   let createdAccountId = null;
   let auditAccountId = null;
   let adminId = null;
+  let customerId = null;
   let originalSiteSettings = null;
   const siteSettingKeys = ['brand_name', 'logo_url', 'announcement', 'post_title', 'post_body', 'post_image_url'];
   let cookie = null;
@@ -239,6 +241,54 @@ test('PostgreSQL order and manual payment workflow', {
     assert.match(cookie, /^hk_admin=/);
     assert.equal((await api('/api/admin/me', { cookie })).response.status, 200);
     adminId = (await pool.query('SELECT id FROM admins WHERE email=$1',[email])).rows[0].id;
+
+    const customerEmail = 'customer-' + suffix + '@example.invalid';
+    const customerRecord = await pool.query(
+      'INSERT INTO customers(provider,provider_id,email,name) VALUES($1,$2,$3,$4) RETURNING id',
+      ['google', 'integration-' + suffix, customerEmail, 'CI Customer']
+    );
+    customerId = customerRecord.rows[0].id;
+    const customerToken = jwt.sign(
+      { customerId, provider: 'google', email: customerEmail },
+      jwtSecret,
+      { expiresIn: '7d' }
+    );
+    const customerCookie = 'hk_customer=' + encodeURIComponent(customerToken);
+    const customerMe = await api('/api/customer/me', { cookie: customerCookie });
+    assert.equal(customerMe.response.status, 200, customerMe.raw);
+    assert.equal(customerMe.data.id, customerId);
+
+    const customerAsAdmin = await api('/api/admin/me', {
+      cookie: 'hk_admin=' + encodeURIComponent(customerToken)
+    });
+    assert.equal(customerAsAdmin.response.status, 401);
+
+    const adminToken = cookie.slice('hk_admin='.length);
+    const adminAsCustomer = await api('/api/customer/me', {
+      cookie: 'hk_customer=' + adminToken
+    });
+    assert.equal(adminAsCustomer.response.status, 401);
+
+    const unsupportedAlgorithmToken = jwt.sign(
+      { adminId, email },
+      jwtSecret,
+      { algorithm: 'HS512', expiresIn: '1h' }
+    );
+    assert.equal((await api('/api/admin/me', {
+      cookie: 'hk_admin=' + encodeURIComponent(unsupportedAlgorithmToken)
+    })).response.status, 401);
+
+    const mobileAccessToken = jwt.sign(
+      { customerId, tokenType: 'customer_access' },
+      jwtSecret,
+      { issuer: 'htet-kabar-api', expiresIn: '15m' }
+    );
+    assert.equal((await api('/api/admin/me', {
+      cookie: 'hk_admin=' + encodeURIComponent(mobileAccessToken)
+    })).response.status, 401);
+    assert.equal((await api('/api/customer/me', {
+      cookie: 'hk_customer=' + encodeURIComponent(mobileAccessToken)
+    })).response.status, 401);
 
     originalSiteSettings = (await pool.query('SELECT key,value FROM site_settings WHERE key=ANY($1::text[])', [siteSettingKeys])).rows;
     const originalSettingsMap = new Map(originalSiteSettings.map(item => [item.key, item.value]));
@@ -619,6 +669,7 @@ test('PostgreSQL order and manual payment workflow', {
         for (const setting of originalSiteSettings) await pool.query('INSERT INTO site_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()', [setting.key, setting.value]);
       }
       if (orderCodes.length) await pool.query('DELETE FROM orders WHERE order_code = ANY($1::text[])', [orderCodes]);
+      if (customerId) await pool.query('DELETE FROM customers WHERE id = $1', [customerId]);
       if (serviceId) await pool.query('DELETE FROM services WHERE id = $1', [serviceId]);
       if (createdAccountId) await pool.query('DELETE FROM payment_accounts WHERE id = $1', [createdAccountId]);
       if (auditAccountId) await pool.query('DELETE FROM payment_accounts WHERE id = $1', [auditAccountId]);
