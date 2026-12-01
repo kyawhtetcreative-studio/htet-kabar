@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use
+
 import 'package:flutter/material.dart';
 
 import 'api_client.dart';
@@ -151,7 +153,7 @@ class _HomePageState extends State<HomePage> {
       _message(tr('Order တင်ရန် Google Login ဝင်ပါ။',
           'Sign in with Google before placing an order.'));
       await _signIn();
-      if (_customer == null) return;
+      if (!mounted || _customer == null) return;
     }
 
     final name = TextEditingController(
@@ -312,7 +314,7 @@ class _HomePageState extends State<HomePage> {
                       : ListView.separated(
                           padding: const EdgeInsets.all(16),
                           itemCount: orders.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
                           itemBuilder: (context, index) {
                             final order = orders[index];
                             return Card(
