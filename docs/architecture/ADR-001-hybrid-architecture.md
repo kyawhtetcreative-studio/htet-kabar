@@ -1,6 +1,6 @@
 # ADR-001: Hybrid Web and Flutter Architecture
 
-- Status: Accepted for implementation planning
+- Status: Accepted; A1 API implemented on feature branch
 - Date: 2026-12-01
 - Scope: HTET KABAR customer web platform and Android client
 
@@ -13,7 +13,7 @@ HTET KABAR already has a Node.js/Express application, PostgreSQL schema, custome
 3. Add a versioned HTTPS API under `/api/v1`; retain existing unversioned endpoints for compatibility.
 4. Build Flutter Android as a customer-only client. It must not connect directly to PostgreSQL or Supabase.
 5. Keep admin operations in the existing web admin interface. The mobile app must not contain admin screens, credentials, or privileged scopes.
-6. Use Google's supported native sign-in flow. Android obtains a Google ID token and sends it to the backend over HTTPS. The backend validates signature, issuer, expiry, audience and verified email, then maps stable Google `sub` to the existing `customers` record. Never embed a Google client secret in the APK.
+6. Use Google's supported native sign-in flow. Register an Android OAuth client with the package name and signing SHA-1, plus a Web application OAuth client. Flutter's `google_sign_in` uses the Web client ID as `serverClientId`; the resulting ID token audience is that Web client ID, configured on the backend as `GOOGLE_WEB_CLIENT_ID`. The backend validates signature, issuer, expiry, audience and verified email, then maps stable Google `sub` to the existing `customers` record. Never embed a Google client secret in the APK.
 7. Design mobile-specific short-lived access credentials and revocable refresh credentials. Never reuse admin tokens/cookies for mobile customers.
 8. Preserve guest order tracking while introducing optional customer ownership. Existing orders remain valid.
 9. Keep payment review manual. AI, Gemini, n8n and background automation must never approve/reject payments.

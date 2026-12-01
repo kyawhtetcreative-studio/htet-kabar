@@ -6,7 +6,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const migration = fs.readFileSync(path.join(root, 'database/migrations/003_mobile_customer_sessions.sql'), 'utf8');
-const apiDoc = fs.readFileSync(path.join(root, 'docs/api/API-V1-DRAFT.md'), 'utf8');
+const apiDoc = fs.readFileSync(path.join(root, 'docs/api/API-V1.md'), 'utf8');
 
 test('mobile migration is additive and preserves existing guest orders', () => {
   assert.match(migration, /ADD COLUMN IF NOT EXISTS customer_id INTEGER/i);
@@ -18,7 +18,7 @@ test('mobile migration is additive and preserves existing guest orders', () => {
 test('mobile Google sign-in verifies token audience and verified email', () => {
   assert.match(server, /verifyIdToken\(\{idToken,audience\}\)/);
   assert.match(server, /profile\.email_verified!==true/);
-  assert.match(server, /GOOGLE_ANDROID_CLIENT_ID/);
+  assert.match(server, /GOOGLE_WEB_CLIENT_ID/);
 });
 
 test('mobile sessions use short-lived access tokens and hashed rotating refresh tokens', () => {

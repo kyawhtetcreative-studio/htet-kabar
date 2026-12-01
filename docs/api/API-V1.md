@@ -28,7 +28,7 @@ All customer routes require `Authorization: Bearer <accessToken>`. Access tokens
 
 ### Google sign-in configuration
 
-Set `GOOGLE_ANDROID_CLIENT_ID` in the server environment to the OAuth 2.0 Android client ID. The mobile app sends the ID token from Google's native sign-in SDK. The backend uses Google's `google-auth-library` to verify the token signature and audience, then requires a subject, email and `email_verified=true`. Do not place a Google client secret in the Android app. Do not use the Web OAuth client ID in place of the Android client ID.
+Create two OAuth clients in the same Google Cloud project: (1) an Android client registered with the app's exact package name and signing SHA-1, and (2) a Web application client. The Flutter `google_sign_in` plugin uses the Web client ID as `serverClientId`; this sets the ID token audience. Set that Web application client ID as `GOOGLE_WEB_CLIENT_ID` on the backend. The Android client ID identifies the installed app, while the Web client ID is the backend token audience. The backend uses Google's `google-auth-library` to verify signature and audience, then requires a subject, email and `email_verified=true`. Never put a client secret in the APK.
 
 ## Customer orders and payments
 

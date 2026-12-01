@@ -206,9 +206,9 @@ app.get('/api/v1/site-settings',async(req,res)=>{
  }catch{res.status(500).json({error:{code:'SETTINGS_UNAVAILABLE',message:'Site အချက်အလက်ရယူ၍မရပါ။'}});}
 });
 app.post('/api/v1/auth/google',mobileAuthLimit,async(req,res)=>{
- const audience=String(process.env.GOOGLE_ANDROID_CLIENT_ID||'').trim();
+ const audience=String(process.env.GOOGLE_WEB_CLIENT_ID||'').trim();
  const idToken=String((req.body||{}).idToken||'');
- if(!audience)return res.status(503).json({error:{code:'GOOGLE_LOGIN_NOT_CONFIGURED',message:'Google Android OAuth ကို Server မှာ မသတ်မှတ်ရသေးပါ။'}});
+ if(!audience)return res.status(503).json({error:{code:'GOOGLE_LOGIN_NOT_CONFIGURED',message:'Google Web/Server OAuth Client ID ကို Server မှာ မသတ်မှတ်ရသေးပါ။'}});
  if(!idToken||idToken.length>10000)return res.status(400).json({error:{code:'INVALID_ID_TOKEN',message:'Google ID Token မမှန်ပါ။'}});
  try{
   const ticket=await googleTokenClient.verifyIdToken({idToken,audience});
@@ -230,8 +230,9 @@ app.post('/api/v1/auth/google',mobileAuthLimit,async(req,res)=>{
 app.post('/api/v1/auth/refresh',mobileAuthLimit,async(req,res)=>{
  const raw=String((req.body||{}).refreshToken||'');
  if(!raw||raw.length>200)return res.status(400).json({error:{code:'INVALID_REFRESH_TOKEN',message:'Refresh Token မမှန်ပါ။'}});
- const client=await pool.connect();
+ let client;
  try{
+  client=await pool.connect();
   await client.query('BEGIN');
   const session=(await client.query('SELECT id,customer_id,expires_at,revoked_at FROM customer_sessions WHERE refresh_token_hash=$1 FOR UPDATE',[hashRefreshToken(raw)])).rows[0];
   if(!session){await client.query('ROLLBACK');return res.status(401).json({error:{code:'INVALID_REFRESH_TOKEN',message:'Refresh Token မမှန်ပါ။'}});}
@@ -253,10 +254,10 @@ app.post('/api/v1/auth/refresh',mobileAuthLimit,async(req,res)=>{
   await client.query('COMMIT');
   res.json({customer,accessToken:issueCustomerAccessToken(customer),expiresIn:900,refreshToken:nextToken,refreshExpiresIn:2592000,tokenType:'Bearer'});
  }catch(e){
-  await client.query('ROLLBACK');
+  if(client)await client.query('ROLLBACK').catch(()=>{});
   console.error('Mobile token refresh failed:',e.message);
   res.status(500).json({error:{code:'REFRESH_FAILED',message:'Session ပြန်လည်အသစ်ပြုလုပ်မရပါ။'}});
- }finally{client.release();}
+ }finally{if(client)client.release();}
 });
 app.post('/api/v1/auth/logout',mobileAuthLimit,async(req,res)=>{
  const raw=String((req.body||{}).refreshToken||'');
@@ -319,8 +320,9 @@ app.post('/api/v1/orders/:code/payment-submissions',requireMobileCustomer,mobile
  const b=req.body||{};
  if(!validText(b.phone,40)||!validText(b.method,80)||typeof b.reference!=='string'||b.reference.length>160||!validText(b.referenceLast6,6)||!/^[0-9]{6}$/.test(b.referenceLast6)||!/^\d{4}-\d{2}-\d{2}$/.test(String(b.paidDate||''))||!/^\d{2}:\d{2}$/.test(String(b.paidTime||'')))
   return res.status(400).json({error:{code:'INVALID_PAYMENT_SUBMISSION',message:'Payment အချက်အလက်များကို မှန်ကန်စွာဖြည့်ပါ။'}});
- const client=await pool.connect();
+ let client;
  try{
+  client=await pool.connect();
   await client.query('BEGIN');
   const order=(await client.query('SELECT * FROM orders WHERE order_code=$1 AND customer_id=$2 AND phone=$3 FOR UPDATE',[String(req.params.code).toUpperCase(),req.mobileCustomer.customerId,b.phone.trim()])).rows[0];
   if(!order){await client.query('ROLLBACK');return res.status(404).json({error:{code:'ORDER_NOT_FOUND',message:'သင့် Account ထဲတွင် Order မတွေ့ပါ။'}});}
@@ -332,11 +334,11 @@ app.post('/api/v1/orders/:code/payment-submissions',requireMobileCustomer,mobile
   await client.query('COMMIT');
   res.status(201).json({message:'Payment တင်ပြပြီးပါပြီ။ Admin က ကိုယ်တိုင်စစ်ဆေးအတည်ပြုပါမည်။',status:'pending'});
  }catch(e){
-  await client.query('ROLLBACK');
+  if(client)await client.query('ROLLBACK').catch(()=>{});
   if(e.code==='42703')return res.status(503).json({error:{code:'MOBILE_MIGRATION_REQUIRED',message:'Mobile Database Migration မတင်ရသေးပါ။'}});
   console.error('Mobile payment submission failed:',e.message);
   res.status(500).json({error:{code:'PAYMENT_SUBMISSION_FAILED',message:'Payment တင်ပြမရပါ။'}});
- }finally{client.release();}
+ }finally{if(client)client.release();}
 });
 
 app.get('*',(req,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
