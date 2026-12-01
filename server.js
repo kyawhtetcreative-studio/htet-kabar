@@ -16,6 +16,7 @@ const {validatePaymentAccountInput}=require('./lib/payment-account-validation');
 const {validateSiteSettingsInput}=require('./lib/site-settings-validation');
 const {validatePaymentReceipt}=require('./lib/payment-receipt');
 const {validateOrderStatusTransition}=require('./lib/order-status');
+const {createOrderCode,normalizeOrderCode}=require('./lib/order-code');
 const {runMigrations}=require('./lib/migrations');
 
 const app=express();
@@ -300,7 +301,7 @@ app.post('/api/orders',rateLimit({windowMs:60*60*1000,limit:8,standardHeaders:tr
   if(!pkg)return res.status(400).json({error:'Package မတွေ့ပါ။'});
   const price=Number(pkg.price);if(!Number.isFinite(price)||price<0)return res.status(400).json({error:'Package ဈေးနှုန်းမမှန်ပါ။'});
   const serviceName=service.name;
-  const code='HK-'+require('node:crypto').randomBytes(4).toString('hex').toUpperCase();
+  const code=createOrderCode();
   const row=(await pool.query('INSERT INTO orders(order_code,customer_name,phone,contact,service_id,service_name,package_name,price,brief) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING order_code,created_at,status,payment_status',[code,b.customerName.trim(),b.phone.trim(),String(b.contact||'').slice(0,150),service?.id||null,serviceName,b.packageName.trim(),price,b.brief.trim()])).rows[0];
   res.status(201).json({message:'Order တင်ပြီးပါပြီ။ Order Code ကို သိမ်းထားပါ။',...row});
  }catch(e){res.status(500).json({error:'Order သိမ်းဆည်းမှု မအောင်မြင်ပါ။'});}
@@ -331,7 +332,7 @@ app.post('/api/orders/:code/payment',rateLimit({windowMs:60*60*1000,limit:10,sta
   res.status(500).json({error:'Payment တင်ပြမှု မအောင်မြင်ပါ။'});
  }finally{client.release();}
 });
-app.get('/api/orders/:code',orderTrackLimit,async(req,res)=>{const code=String(req.params.code||'').trim().toUpperCase(),phone=String(req.query.phone||'').trim();if(!/^HK-[A-F0-9]{8}$/.test(code))return res.status(400).json({error:'Order Code ပုံစံမမှန်ပါ။'});if(!validText(phone,40))return res.status(400).json({error:'Order စစ်ရန် ဖုန်းနံပါတ်လိုအပ်ပါသည်။'});try{const r=await pool.query('SELECT order_code,service_name,package_name,price,status,payment_status,created_at,updated_at FROM orders WHERE order_code=$1 AND phone=$2',[code,phone]);if(!r.rows[0])return res.status(404).json({error:'Order မတွေ့ပါ။'});res.json(r.rows[0]);}catch{res.status(500).json({error:'Order စစ်ဆေး၍မရပါ။'});}});
+app.get('/api/orders/:code',orderTrackLimit,async(req,res)=>{const code=normalizeOrderCode(req.params.code),phone=String(req.query.phone||'').trim();if(!code)return res.status(400).json({error:'Order Code ပုံစံမမှန်ပါ။'});if(!validText(phone,40))return res.status(400).json({error:'Order စစ်ရန် ဖုန်းနံပါတ်လိုအပ်ပါသည်။'});try{const r=await pool.query('SELECT order_code,service_name,package_name,price,status,payment_status,created_at,updated_at FROM orders WHERE order_code=$1 AND phone=$2',[code,phone]);if(!r.rows[0])return res.status(404).json({error:'Order မတွေ့ပါ။'});res.setHeader('Cache-Control','private, no-store');res.json(r.rows[0]);}catch{res.status(500).json({error:'Order စစ်ဆေး၍မရပါ။'});}});
 app.get('/api/admin/orders',requireAdmin,async(req,res)=>{try{res.json((await pool.query('SELECT * FROM orders ORDER BY created_at DESC LIMIT 500')).rows);}catch{res.status(500).json({error:'Order list ရယူ၍မရပါ။'});}});
 app.get('/api/admin/payments',requireAdmin,async(req,res)=>{try{res.json((await pool.query('SELECT p.id,p.order_id,p.method,p.reference,p.amount,p.paid_date,p.paid_time,p.reference_last6,p.status,p.admin_note,p.submitted_at,p.reviewed_at,(p.receipt_data IS NOT NULL) AS has_receipt,o.order_code,o.customer_name,o.phone FROM payments p JOIN orders o ON o.id=p.order_id ORDER BY p.submitted_at DESC LIMIT 500')).rows);}catch{res.status(500).json({error:'Payment list ရယူ၍မရပါ။'});}});
 app.get('/api/admin/audit-logs',requireAdmin,async(req,res)=>{

@@ -187,3 +187,9 @@ The server does not contain a default password and never prints one.
 - Translation is exact-match and text-node based. Only strings with an explicit dictionary entry are translated; unmatched free text remains as entered. No external translation service or network request is used.
 - Add new interface copy to public/i18n.js and cover it with test/i18n.test.js. The module also updates the document language and social locale metadata.
 - The service worker caches /i18n.js; bump its cache version whenever frontend assets change.
+
+
+## Order code format
+- New orders receive `HK-` followed by 16 uppercase hexadecimal characters (64 bits from cryptographically secure random bytes), reducing accidental code collisions as order volume grows.
+- Existing `HK-` codes with the previous 8-character hexadecimal suffix remain valid for order tracking, so customers can continue using codes already issued.
+- Order tracking still requires the matching phone number and is rate-limited. Responses are marked private/no-store so personal order details are not cached by shared intermediaries.

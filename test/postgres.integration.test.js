@@ -408,6 +408,7 @@ test('PostgreSQL order and manual payment workflow', {
     });
     assert.equal(order.response.status, 201, order.raw);
     const code = order.data.order_code;
+    assert.match(code, /^HK-[A-F0-9]{16}$/);
     orderCodes.push(code);
     const stored = await pool.query(
       'SELECT id, service_name, package_name, price FROM orders WHERE order_code = $1',
