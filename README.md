@@ -60,12 +60,11 @@ Manual alternative:
 - Before database maintenance or risky changes, take a PostgreSQL backup using your provider's backup facility or `pg_dump`, and verify you can restore it.
 - Deployment smoke test, live domain verification, database backup/restore rehearsal, and production security review are still pending.
 
-## Supabase setup
-1. In Supabase, open SQL Editor and run `database/migrations/001_admin_auth.sql`, then `database/migrations/002_payment_integrity.sql`. These migrations only create missing tables and indexes; they do not delete or truncate orders, payments, customers, or services. The payment migration prevents an order from having more than one pending payment record.
-2. In the hosting provider, set `DATABASE_URL` to the Supabase PostgreSQL connection string. Supabase/direct or pooler URLs that use SSL are supported.
-3. Set a random `JWT_SECRET` with at least 32 characters.
-4. Set `NODE_ENV=production`.
-5. Restart the Node service after the environment values are saved.
+## Supabase (optional supporting storage only)
+- HTET KABAR's canonical business database remains the existing PostgreSQL database configured by the hosting provider. Do not replace `DATABASE_URL` with a different Supabase project as part of the hybrid mobile work.
+- Do not connect or run HTET KABAR migrations against the existing Finance Manager Supabase project; it contains unrelated application data.
+- If private receipt storage is approved later, provision a separate HTET KABAR Supabase project/bucket for object storage only. Keep the bucket private and access it through the Node.js backend. Never expose a service-role key in the browser or mobile app.
+- No Supabase project, bucket, migration, or production storage change is required or authorized for the current milestone.
 
 ## Admin account setup/reset
 The server does not contain a default password and never prints one.
