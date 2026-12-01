@@ -7,6 +7,9 @@ const jwt=require('jsonwebtoken');
 const {Pool}=require('pg');
 const helmet=require('helmet');
 const {rateLimit}=require('express-rate-limit');
+const {OAuth2Client}=require('google-auth-library');
+const googleTokenClient=new OAuth2Client();
+const crypto=require('node:crypto');
 
 const app=express();
 const PORT=Number(process.env.PORT||3000);
@@ -166,6 +169,173 @@ app.patch('/api/admin/payments/:id/review',requireAdmin,sameOrigin,async(req,res
  }catch{
   await client.query('ROLLBACK');
   res.status(500).json({error:'Payment review မအောင်မြင်ပါ။'});
+ }finally{client.release();}
+});
+
+// Versioned customer API for native clients. Apply migration 003 before enabling mobile sessions.
+const mobileAuthLimit=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false});
+const mobileWriteLimit=rateLimit({windowMs:60*60*1000,limit:12,standardHeaders:true,legacyHeaders:false});
+app.use('/api/v1',(req,res,next)=>{res.setHeader('Cache-Control','no-store');next();});
+function hashRefreshToken(value){return crypto.createHash('sha256').update(value).digest('hex');}
+function issueCustomerAccessToken(customer){
+ return jwt.sign({customerId:customer.id,tokenType:'customer_access'},SECRET,{expiresIn:'15m',issuer:'htet-kabar-api'});
+}
+function requireMobileCustomer(req,res,next){
+ const header=String(req.get('authorization')||'');
+ const match=header.match(/^Bearer\s+(.+)$/i);
+ if(!match)return res.status(401).json({error:{code:'AUTH_REQUIRED',message:'Customer login လိုအပ်ပါသည်။'}});
+ try{
+  const claims=jwt.verify(match[1],SECRET,{issuer:'htet-kabar-api'});
+  if(claims.tokenType!=='customer_access'||!claims.customerId)throw new Error('Invalid customer token');
+  req.mobileCustomer={customerId:claims.customerId};
+  next();
+ }catch{return res.status(401).json({error:{code:'INVALID_SESSION',message:'Login session သက်တမ်းကုန်ပါပြီ။'}});}
+}
+app.get('/api/v1/health',async(req,res)=>{
+ try{await pool.query('SELECT 1');res.json({ok:true,app:'HTET KABAR',apiVersion:1,database:'connected'});}
+ catch{res.status(503).json({ok:false,app:'HTET KABAR',apiVersion:1,database:'disconnected'});}
+});
+app.get('/api/v1/services',async(req,res)=>{
+ try{const rows=await pool.query('SELECT * FROM services WHERE active=true ORDER BY id');res.json(rows.rows.map(publicService));}
+ catch{res.status(500).json({error:{code:'CATALOG_UNAVAILABLE',message:'Service စာရင်းရယူ၍မရပါ။'}});}
+});
+app.get('/api/v1/site-settings',async(req,res)=>{
+ try{
+  const rows=(await pool.query("SELECT key,value FROM site_settings WHERE key IN ('brand_name','logo_url','announcement','post_title','post_body','post_image_url')")).rows;
+  res.json(Object.fromEntries(rows.map(x=>[x.key,x.value])));
+ }catch{res.status(500).json({error:{code:'SETTINGS_UNAVAILABLE',message:'Site အချက်အလက်ရယူ၍မရပါ။'}});}
+});
+app.post('/api/v1/auth/google',mobileAuthLimit,async(req,res)=>{
+ const audience=String(process.env.GOOGLE_ANDROID_CLIENT_ID||'').trim();
+ const idToken=String((req.body||{}).idToken||'');
+ if(!audience)return res.status(503).json({error:{code:'GOOGLE_LOGIN_NOT_CONFIGURED',message:'Google Android OAuth ကို Server မှာ မသတ်မှတ်ရသေးပါ။'}});
+ if(!idToken||idToken.length>10000)return res.status(400).json({error:{code:'INVALID_ID_TOKEN',message:'Google ID Token မမှန်ပါ။'}});
+ try{
+  const ticket=await googleTokenClient.verifyIdToken({idToken,audience});
+  const profile=ticket.getPayload();
+  if(!profile||!profile.sub||!profile.email||profile.email_verified!==true)return res.status(401).json({error:{code:'UNVERIFIED_GOOGLE_ACCOUNT',message:'အတည်ပြုပြီးသော Google Account လိုအပ်ပါသည်။'}});
+  const customer=(await pool.query(
+   'INSERT INTO customers(provider,provider_id,email,name,avatar_url) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,provider_id) DO UPDATE SET email=EXCLUDED.email,name=EXCLUDED.name,avatar_url=EXCLUDED.avatar_url,last_login_at=now() RETURNING id,provider,email,name,avatar_url',
+   ['google',String(profile.sub),String(profile.email).toLowerCase(),String(profile.name||''),String(profile.picture||'')]
+  )).rows[0];
+  const refreshToken=crypto.randomBytes(48).toString('base64url');
+  await pool.query('INSERT INTO customer_sessions(customer_id,refresh_token_hash,expires_at) VALUES($1,$2,now()+interval \'30 days\')',[customer.id,hashRefreshToken(refreshToken)]);
+  res.status(200).json({customer,accessToken:issueCustomerAccessToken(customer),expiresIn:900,refreshToken,refreshExpiresIn:2592000,tokenType:'Bearer'});
+ }catch(e){
+  if(e&&(['42P01','42703'].includes(e.code)||String(e.code||'').startsWith('08')))return res.status(503).json({error:{code:'MOBILE_DATABASE_NOT_READY',message:'Mobile Database Migration သို့မဟုတ် Database Connection ကို စစ်ဆေးရန်လိုအပ်ပါသည်။'}});
+  console.error('Mobile Google sign-in failed:',e.message);
+  res.status(401).json({error:{code:'GOOGLE_SIGN_IN_FAILED',message:'Google Login အတည်ပြုမရပါ။'}});
+ }
+});
+app.post('/api/v1/auth/refresh',mobileAuthLimit,async(req,res)=>{
+ const raw=String((req.body||{}).refreshToken||'');
+ if(!raw||raw.length>200)return res.status(400).json({error:{code:'INVALID_REFRESH_TOKEN',message:'Refresh Token မမှန်ပါ။'}});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const session=(await client.query('SELECT id,customer_id,expires_at,revoked_at FROM customer_sessions WHERE refresh_token_hash=$1 FOR UPDATE',[hashRefreshToken(raw)])).rows[0];
+  if(!session){await client.query('ROLLBACK');return res.status(401).json({error:{code:'INVALID_REFRESH_TOKEN',message:'Refresh Token မမှန်ပါ။'}});}
+  if(session.revoked_at){
+   await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1',[session.customer_id]);
+   await client.query('COMMIT');
+   return res.status(401).json({error:{code:'REFRESH_TOKEN_REUSED',message:'Session ကို လုံခြုံရေးအရ ပိတ်လိုက်ပါပြီ။ ပြန်လည် Login ဝင်ပါ။'}});
+  }
+  if(new Date(session.expires_at).getTime()<=Date.now()){
+   await client.query('UPDATE customer_sessions SET revoked_at=now() WHERE id=$1',[session.id]);
+   await client.query('COMMIT');
+   return res.status(401).json({error:{code:'REFRESH_TOKEN_EXPIRED',message:'Session သက်တမ်းကုန်ပါပြီ။'}});
+  }
+  const customer=(await client.query('SELECT id,provider,email,name,avatar_url FROM customers WHERE id=$1',[session.customer_id])).rows[0];
+  if(!customer){await client.query('ROLLBACK');return res.status(401).json({error:{code:'CUSTOMER_NOT_FOUND',message:'Customer account မတွေ့ပါ။'}});}
+  const nextToken=crypto.randomBytes(48).toString('base64url');
+  const next=(await client.query('INSERT INTO customer_sessions(customer_id,refresh_token_hash,expires_at) VALUES($1,$2,now()+interval \'30 days\') RETURNING id',[customer.id,hashRefreshToken(nextToken)])).rows[0];
+  await client.query('UPDATE customer_sessions SET revoked_at=now(),replaced_by=$1 WHERE id=$2',[next.id,session.id]);
+  await client.query('COMMIT');
+  res.json({customer,accessToken:issueCustomerAccessToken(customer),expiresIn:900,refreshToken:nextToken,refreshExpiresIn:2592000,tokenType:'Bearer'});
+ }catch(e){
+  await client.query('ROLLBACK');
+  console.error('Mobile token refresh failed:',e.message);
+  res.status(500).json({error:{code:'REFRESH_FAILED',message:'Session ပြန်လည်အသစ်ပြုလုပ်မရပါ။'}});
+ }finally{client.release();}
+});
+app.post('/api/v1/auth/logout',mobileAuthLimit,async(req,res)=>{
+ const raw=String((req.body||{}).refreshToken||'');
+ if(!raw||raw.length>200)return res.status(400).json({error:{code:'INVALID_REFRESH_TOKEN',message:'Refresh Token မမှန်ပါ။'}});
+ try{
+  await pool.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE refresh_token_hash=$1',[hashRefreshToken(raw)]);
+  res.json({ok:true});
+ }catch{res.status(500).json({error:{code:'LOGOUT_FAILED',message:'Logout မအောင်မြင်ပါ။'}});}
+});
+app.get('/api/v1/customer/me',requireMobileCustomer,async(req,res)=>{
+ try{
+  const customer=(await pool.query('SELECT id,provider,email,name,avatar_url,created_at FROM customers WHERE id=$1',[req.mobileCustomer.customerId])).rows[0];
+  if(!customer)return res.status(404).json({error:{code:'CUSTOMER_NOT_FOUND',message:'Customer account မတွေ့ပါ။'}});
+  res.json(customer);
+ }catch{res.status(500).json({error:{code:'CUSTOMER_UNAVAILABLE',message:'Customer အချက်အလက်ရယူမရပါ။'}});}
+});
+app.post('/api/v1/orders',requireMobileCustomer,mobileWriteLimit,async(req,res)=>{
+ const b=req.body||{};
+ if(!validText(b.customerName,120)||!validText(b.phone,40)||!validText(b.brief,3000)||!Number.isInteger(Number(b.serviceId))||!validText(b.packageName,160))
+  return res.status(400).json({error:{code:'INVALID_ORDER',message:'အမည်၊ ဖုန်း၊ Service၊ Package နှင့် လိုအပ်ချက်ကို ဖြည့်ပါ။'}});
+ try{
+  const service=(await pool.query('SELECT * FROM services WHERE id=$1 AND active=true',[Number(b.serviceId)])).rows[0];
+  if(!service)return res.status(400).json({error:{code:'SERVICE_NOT_FOUND',message:'Service မတွေ့ပါ။'}});
+  const packages=typeof service.packages==='string'?JSON.parse(service.packages):service.packages;
+  const pkg=packages.find(p=>p.name===b.packageName);
+  if(!pkg||!Number.isFinite(Number(pkg.price))||Number(pkg.price)<0)return res.status(400).json({error:{code:'PACKAGE_NOT_FOUND',message:'Package မတွေ့ပါ။'}});
+  const code='HK-'+crypto.randomBytes(4).toString('hex').toUpperCase();
+  const row=(await pool.query(
+   'INSERT INTO orders(order_code,customer_id,customer_name,phone,contact,service_id,service_name,package_name,price,brief) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING order_code,created_at,status,payment_status,price',
+   [code,req.mobileCustomer.customerId,b.customerName.trim(),b.phone.trim(),String(b.contact||'').slice(0,150),service.id,service.name,pkg.name,Number(pkg.price),b.brief.trim()]
+  )).rows[0];
+  res.status(201).json(row);
+ }catch(e){
+  if(e.code==='42P01'||e.code==='42703')return res.status(503).json({error:{code:'MOBILE_MIGRATION_REQUIRED',message:'Mobile Database Migration မတင်ရသေးပါ။'}});
+  console.error('Mobile order creation failed:',e.message);
+  res.status(500).json({error:{code:'ORDER_CREATE_FAILED',message:'Order တင်၍မရပါ။'}});
+ }
+});
+app.get('/api/v1/orders',requireMobileCustomer,async(req,res)=>{
+ const limit=Math.min(50,Math.max(1,Number.parseInt(req.query.limit,10)||20));
+ try{
+  const rows=await pool.query('SELECT order_code,service_name,package_name,price,status,payment_status,created_at,updated_at FROM orders WHERE customer_id=$1 ORDER BY created_at DESC LIMIT $2',[req.mobileCustomer.customerId,limit]);
+  res.json({items:rows.rows});
+ }catch(e){
+  if(e.code==='42703')return res.status(503).json({error:{code:'MOBILE_MIGRATION_REQUIRED',message:'Mobile Database Migration မတင်ရသေးပါ။'}});
+  res.status(500).json({error:{code:'ORDERS_UNAVAILABLE',message:'Order များရယူမရပါ။'}});
+ }
+});
+app.get('/api/v1/orders/:code',requireMobileCustomer,async(req,res)=>{
+ try{
+  const row=(await pool.query('SELECT order_code,service_name,package_name,price,status,payment_status,created_at,updated_at FROM orders WHERE order_code=$1 AND customer_id=$2',[String(req.params.code).toUpperCase(),req.mobileCustomer.customerId])).rows[0];
+  if(!row)return res.status(404).json({error:{code:'ORDER_NOT_FOUND',message:'သင့် Account ထဲတွင် Order မတွေ့ပါ။'}});
+  res.json(row);
+ }catch(e){
+  if(e.code==='42703')return res.status(503).json({error:{code:'MOBILE_MIGRATION_REQUIRED',message:'Mobile Database Migration မတင်ရသေးပါ။'}});
+  res.status(500).json({error:{code:'ORDER_UNAVAILABLE',message:'Order ရယူမရပါ။'}});
+ }
+});
+app.post('/api/v1/orders/:code/payment-submissions',requireMobileCustomer,mobileWriteLimit,async(req,res)=>{
+ const b=req.body||{};
+ if(!validText(b.phone,40)||!validText(b.method,80)||typeof b.reference!=='string'||b.reference.length>160||!validText(b.referenceLast6,6)||!/^[0-9]{6}$/.test(b.referenceLast6)||!/^\d{4}-\d{2}-\d{2}$/.test(String(b.paidDate||''))||!/^\d{2}:\d{2}$/.test(String(b.paidTime||'')))
+  return res.status(400).json({error:{code:'INVALID_PAYMENT_SUBMISSION',message:'Payment အချက်အလက်များကို မှန်ကန်စွာဖြည့်ပါ။'}});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const order=(await client.query('SELECT * FROM orders WHERE order_code=$1 AND customer_id=$2 AND phone=$3 FOR UPDATE',[String(req.params.code).toUpperCase(),req.mobileCustomer.customerId,b.phone.trim()])).rows[0];
+  if(!order){await client.query('ROLLBACK');return res.status(404).json({error:{code:'ORDER_NOT_FOUND',message:'သင့် Account ထဲတွင် Order မတွေ့ပါ။'}});}
+  if(order.payment_status==='paid'){await client.query('ROLLBACK');return res.status(409).json({error:{code:'ALREADY_PAID',message:'Payment အတည်ပြုပြီးဖြစ်ပါသည်။'}});}
+  const pending=(await client.query("SELECT id FROM payments WHERE order_id=$1 AND status='pending' LIMIT 1",[order.id])).rows[0];
+  if(pending){await client.query('ROLLBACK');return res.status(409).json({error:{code:'PAYMENT_PENDING',message:'Payment ကို Admin စစ်ဆေးနေဆဲဖြစ်ပါသည်။'}});}
+  await client.query('INSERT INTO payments(order_id,method,reference,amount,paid_date,paid_time,reference_last6) VALUES($1,$2,$3,$4,$5,$6,$7)',[order.id,b.method.trim(),b.reference.trim(),order.price,b.paidDate,b.paidTime,b.referenceLast6]);
+  await client.query("UPDATE orders SET payment_status='submitted',updated_at=now() WHERE id=$1",[order.id]);
+  await client.query('COMMIT');
+  res.status(201).json({message:'Payment တင်ပြပြီးပါပြီ။ Admin က ကိုယ်တိုင်စစ်ဆေးအတည်ပြုပါမည်။',status:'pending'});
+ }catch(e){
+  await client.query('ROLLBACK');
+  if(e.code==='42703')return res.status(503).json({error:{code:'MOBILE_MIGRATION_REQUIRED',message:'Mobile Database Migration မတင်ရသေးပါ။'}});
+  console.error('Mobile payment submission failed:',e.message);
+  res.status(500).json({error:{code:'PAYMENT_SUBMISSION_FAILED',message:'Payment တင်ပြမရပါ။'}});
  }finally{client.release();}
 });
 

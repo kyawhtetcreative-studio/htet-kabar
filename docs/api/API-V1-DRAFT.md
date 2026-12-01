@@ -1,78 +1,66 @@
-# HTET KABAR API v1 — Draft Contract
+# HTET KABAR API v1 — Implementation Notes
 
-- Status: Draft for implementation
-- Date: 2026-12-01
+- Status: Implemented on feature branch; not deployed
 - Base path: `/api/v1`
 - Transport: HTTPS in deployed environments
 - Canonical data store: existing HTET KABAR PostgreSQL database
 
-This contract is additive. Existing web routes remain supported until explicit deprecation and regression testing.
-
-## Conventions
-- JSON request/response bodies use UTF-8.
-- Private responses include `Cache-Control: no-store`.
-- Errors use `{ "error": { "code": "…", "message": "…" } }`.
-- IDs and order codes are opaque strings.
-- Money is returned as a decimal string plus currency code; the server calculates totals.
-- Timestamps are ISO-8601 UTC.
-- Pagination uses bounded `limit` and opaque `cursor`.
-
 ## Public endpoints
+
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/health` | API/database readiness; no secrets |
+| GET | `/health` | API/database readiness |
 | GET | `/services` | Active services and packages |
-| GET | `/site-settings` | Public brand and announcement content |
-| GET | `/payment-accounts` | Public payment instructions only |
+| GET | `/site-settings` | Public brand and announcement fields |
 
-## Customer identity
+All public responses use the existing PostgreSQL records. No admin-only settings are returned.
+
+## Mobile authentication
+
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/auth/google` | Exchange Google ID token from native sign-in SDK |
-| POST | `/auth/refresh` | Rotate refresh credential and issue short-lived access token |
-| POST | `/auth/logout` | Revoke current refresh session |
-| GET | `/customer/me` | Return safe customer profile |
+| POST | `/auth/google` | Verify native Google ID token and create customer session |
+| POST | `/auth/refresh` | Rotate refresh token and issue a new access token |
+| POST | `/auth/logout` | Revoke the supplied refresh token |
+| GET | `/customer/me` | Return authenticated customer profile |
 
-### Google sign-in request
-```json
-{ "idToken": "<Google ID token obtained from Android Credential Manager / Google sign-in>" }
-```
-The backend validates token signature, issuer, expiry, audience and verified email. The stable Google `sub` is the provider identity key. Client-supplied email/name/avatar is not proof of identity. Reject unverified or invalid tokens. Finalize access/refresh token transport, expiry, rotation and reuse detection before implementation. Never issue an admin token or expose a Google client secret to the app.
+All customer routes require `Authorization: Bearer <accessToken>`. Access tokens expire after 15 minutes. Refresh tokens are opaque random values; only SHA-256 hashes are stored in PostgreSQL. Refresh tokens rotate on use. Reuse of a revoked refresh token revokes the customer's active sessions.
 
-## Customer orders
+### Google sign-in configuration
+
+Set `GOOGLE_ANDROID_CLIENT_ID` in the server environment to the OAuth 2.0 Android client ID. The mobile app sends the ID token from Google's native sign-in SDK. The backend uses Google's `google-auth-library` to verify the token signature and audience, then requires a subject, email and `email_verified=true`. Do not place a Google client secret in the Android app. Do not use the Web OAuth client ID in place of the Android client ID.
+
+## Customer orders and payments
+
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/orders` | Create order using server-validated service/package IDs |
-| GET | `/orders` | List only orders owned by authenticated customer |
-| GET | `/orders/{orderCode}` | Read owned order; preserve existing guest tracking flow |
-| POST | `/orders/{orderCode}/payment-submissions` | Submit method, reference, date/time and evidence metadata |
+| POST | `/orders` | Create an order owned by the authenticated customer |
+| GET | `/orders` | List only the authenticated customer's orders |
+| GET | `/orders/{orderCode}` | Read only an order owned by that customer |
+| POST | `/orders/{orderCode}/payment-submissions` | Submit payment method, transaction reference, last six digits, date and time |
 
-The server looks up package and price from PostgreSQL and ignores/rejects client totals. Authenticated orders use server-derived customer ID. Existing guest orders/tracking continue to work.
+The backend looks up the active service/package and calculates the price from PostgreSQL. Client-submitted totals are not accepted. Every order lookup and payment submission checks both the authenticated customer ID and the order details.
 
-## Payment evidence
-- Evidence files are private; no public bucket or permanent public URL.
-- Validate MIME type, file signature, size, image dimensions and allowed extensions.
-- Generate opaque object keys; do not use client paths as object keys.
-- Check order ownership before upload/retrieval/deletion.
-- Payment approval/rejection remains an explicit human admin action.
-- The customer app may display payment status but cannot set it.
-- Storage provider, size limits, retention and upload protocol require security review before implementation.
+Payment submissions remain pending until a human admin reviews them in the existing web dashboard. No AI or automation can approve/reject a payment.
 
-## Admin boundary
-No admin endpoints are included in this customer API contract. Existing admin routes remain behind server-side admin authorization and same-origin protections. Do not expose admin functions through Flutter.
+## Required additive migration
 
-## Compatibility and migration
-- Do not rename/remove existing tables or routes.
-- Proposed additive schema only (not implemented): nullable `orders.customer_id` referencing `customers.id`; refresh-session table storing hashed opaque refresh tokens, expiry, revocation and rotation metadata.
-- Test idempotent migrations against a disposable database.
-- Do not apply production migrations until a verified backup exists and the user approves.
+Before enabling authenticated mobile orders, review and apply `database/migrations/003_mobile_customer_sessions.sql` to the HTET KABAR database. It adds nullable `orders.customer_id`, an index, and the `customer_sessions` table. It does not delete or rewrite existing records; existing guest orders remain unowned and continue using the existing guest tracking flow.
 
-## Acceptance criteria
-1. Existing web customer/admin workflows pass regression tests.
-2. Public API returns public fields only.
-3. Invalid, expired, wrong-audience or unverified Google tokens are rejected.
-4. Customer A cannot read/upload evidence for Customer B's orders.
-5. Modified client totals cannot override server prices.
-6. Guest tracking remains functional.
-7. Payment stays pending until human admin review.
-8. No secrets/private receipt URLs appear in app bundles, logs or API responses.
+**Do not apply this migration to the unrelated Finance Manager Supabase project.** Do not apply it to production until a verified backup exists, restore has been rehearsed, and the owner approves the maintenance action.
+
+## Not yet implemented
+
+- Payment receipt file upload. The current API accepts transaction details only. Receipt storage needs an approved private object-storage target, file-signature/size validation and owner-checked retrieval.
+- Cursor pagination (current order list is bounded by a maximum limit).
+- Native Flutter app UI and Google Credential Manager integration.
+- API integration tests against a disposable PostgreSQL database.
+
+## Security and compatibility
+
+- Existing unversioned web endpoints remain unchanged.
+- Admin endpoints are not exposed in the customer API.
+- Private API responses use `Cache-Control: no-store`.
+- Login and write routes are rate-limited.
+- No database migration is run automatically by application startup.
+- Never expose secrets, refresh tokens, admin tokens, or public receipt URLs in logs or app bundles.
