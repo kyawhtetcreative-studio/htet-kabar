@@ -206,7 +206,7 @@ app.get('/api/v1/site-settings',async(req,res)=>{
  }catch{res.status(500).json({error:{code:'SETTINGS_UNAVAILABLE',message:'Site အချက်အလက်ရယူ၍မရပါ။'}});}
 });
 app.post('/api/v1/auth/google',mobileAuthLimit,async(req,res)=>{
- const audience=String(process.env.GOOGLE_WEB_CLIENT_ID||'').trim();
+ const audience=String(process.env.GOOGLE_WEB_CLIENT_ID||process.env.GOOGLE_CLIENT_ID||'').trim();
  const idToken=String((req.body||{}).idToken||'');
  if(!audience)return res.status(503).json({error:{code:'GOOGLE_LOGIN_NOT_CONFIGURED',message:'Google Web/Server OAuth Client ID ကို Server မှာ မသတ်မှတ်ရသေးပါ။'}});
  if(!idToken||idToken.length>10000)return res.status(400).json({error:{code:'INVALID_ID_TOKEN',message:'Google ID Token မမှန်ပါ။'}});
