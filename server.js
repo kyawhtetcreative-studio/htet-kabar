@@ -191,6 +191,10 @@ function requireMobileCustomer(req,res,next){
   next();
  }catch{return res.status(401).json({error:{code:'INVALID_SESSION',message:'Login session သက်တမ်းကုန်ပါပြီ။'}});}
 }
+app.get('/api/v1/mobile-config',(req,res)=>{
+ const googleServerClientId=String(process.env.GOOGLE_WEB_CLIENT_ID||process.env.GOOGLE_CLIENT_ID||'').trim()||null;
+ res.json({apiVersion:1,googleServerClientId});
+});
 app.get('/api/v1/health',async(req,res)=>{
  try{await pool.query('SELECT 1');res.json({ok:true,app:'HTET KABAR',apiVersion:1,database:'connected'});}
  catch{res.status(503).json({ok:false,app:'HTET KABAR',apiVersion:1,database:'disconnected'});}

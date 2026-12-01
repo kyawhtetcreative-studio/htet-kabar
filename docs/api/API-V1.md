@@ -9,6 +9,7 @@
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/mobile-config` | Public mobile bootstrap config; exposes only the OAuth client ID (not a secret) |
 | GET | `/health` | API/database readiness |
 | GET | `/services` | Active services and packages |
 | GET | `/site-settings` | Public brand and announcement fields |

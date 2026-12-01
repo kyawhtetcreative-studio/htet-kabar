@@ -15,6 +15,11 @@ test('mobile migration is additive and preserves existing guest orders', () => {
   assert.doesNotMatch(migration, /\b(DROP|TRUNCATE|DELETE FROM)\b/i);
 });
 
+test('mobile config exposes only the public Google server client ID', () => {
+  assert.match(server, /app\.get\('\/api\/v1\/mobile-config'/);
+  assert.match(server, /googleServerClientId/);
+});
+
 test('mobile Google sign-in verifies token audience and verified email', () => {
   assert.match(server, /verifyIdToken\(\{idToken,audience\}\)/);
   assert.match(server, /profile\.email_verified!==true/);
