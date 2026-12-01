@@ -12,6 +12,8 @@ const googleTokenClient=new OAuth2Client();
 const crypto=require('node:crypto');
 
 const app=express();
+// Render terminates TLS at its trusted reverse proxy; honor one proxy hop for secure cookies and rate limiting.
+app.set('trust proxy',1);
 const PORT=Number(process.env.PORT||3000);
 const SECRET=process.env.JWT_SECRET;
 function databaseSslOptions(databaseUrl){
