@@ -10,6 +10,7 @@ const path = require('node:path');
 const { Pool } = require('pg');
 const jwt = require('jsonwebtoken');
 const { runMigrations } = require('../lib/migrations');
+const { createRefreshToken, hashRefreshToken, createSessionId } = require('../lib/customer-sessions');
 
 const root = path.resolve(__dirname, '..');
 const enabled = process.env.RUN_DB_INTEGRATION_TESTS === '1';
@@ -248,12 +249,18 @@ test('PostgreSQL order and manual payment workflow', {
       ['google', 'integration-' + suffix, customerEmail, 'CI Customer']
     );
     customerId = customerRecord.rows[0].id;
-    const customerToken = jwt.sign(
-      { customerId, provider: 'google', email: customerEmail },
-      jwtSecret,
-      { expiresIn: '7d' }
+    const customerSessionId = createSessionId();
+    const customerRefreshToken = createRefreshToken();
+    await pool.query(
+      'INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,now()+interval \'30 days\')',
+      [customerSessionId, customerId, hashRefreshToken(customerRefreshToken)]
     );
-    const customerCookie = 'hk_customer=' + encodeURIComponent(customerToken);
+    const customerToken = jwt.sign(
+      { customerId, provider: 'google', email: customerEmail, sessionId: customerSessionId },
+      jwtSecret,
+      { expiresIn: '15m' }
+    );
+    const customerCookie = 'hk_customer=' + encodeURIComponent(customerToken) + '; hk_customer_refresh=' + encodeURIComponent(customerRefreshToken);
     const customerMe = await api('/api/customer/me', { cookie: customerCookie });
     assert.equal(customerMe.response.status, 200, customerMe.raw);
     assert.equal(customerMe.data.id, customerId);
