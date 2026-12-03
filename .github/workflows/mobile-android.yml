@@ -1,0 +1,63 @@
+name: HTET KABAR Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - agent/hybrid-architecture-a1-20261201
+    paths:
+      - "mobile/**"
+      - ".github/workflows/mobile-android.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java for Android builds
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Generate Android host project
+        run: flutter create --platforms=android --org com.htetkabar --project-name app --no-pub build/android-app
+
+      - name: Add HTET KABAR app source
+        run: |
+          cp mobile/pubspec.yaml build/android-app/pubspec.yaml
+          rm -rf build/android-app/lib
+          cp -R mobile/lib build/android-app/lib
+          sed -i 's/android:label="app"/android:label="HTET KABAR"/' build/android-app/android/app/src/main/AndroidManifest.xml
+          sed -i 's/<application/<application android:allowBackup="false"/' build/android-app/android/app/src/main/AndroidManifest.xml
+
+      - name: Resolve packages and analyze
+        working-directory: build/android-app
+        run: |
+          rm -rf test
+          flutter pub get
+          dart format lib
+          flutter analyze
+
+      - name: Build debug APK
+        working-directory: build/android-app
+        run: flutter build apk --debug --dart-define=API_BASE_URL=https://htet-kabar.onrender.com/api/v1
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: htet-kabar-android-debug-apk
+          path: build/android-app/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
