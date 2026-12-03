@@ -45,6 +45,19 @@ The backend looks up the active service/package and calculates the price from Po
 
 Payment submissions remain pending until a human admin reviews them in the existing web dashboard. No AI or automation can approve/reject a payment.
 
+## Implemented authenticated customer web API (integration branch)
+
+These unversioned routes use the same revocable customer session as web Google OAuth. The authentication middleware accepts either the HttpOnly customer cookie or a server-issued `Authorization: Bearer` access token. Browser write requests require same-origin validation; bearer-authenticated requests use token authorization rather than cookie CSRF protection.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/customer/orders` | List up to 100 orders belonging only to the signed-in customer |
+| POST | `/api/customer/orders` | Create an order with `customer_id` from the verified session; price is read from the active database package |
+| GET | `/api/customer/orders/{orderCode}` | Read an order only when both order code and authenticated customer ID match |
+| POST | `/api/customer/orders/{orderCode}/payment` | Submit payment details/optional validated receipt for an owned order; remains pending for admin review |
+
+The mobile app still has no integrated native Google ID-token exchange to obtain a bearer token. These routes are therefore implemented for the existing web customer session first; native mobile sign-in and `/api/v1` endpoints remain separate outstanding work.
+
 ## Required additive migration
 
 Before enabling authenticated mobile orders, review and apply `database/migrations/009_mobile_customer_sessions.sql` to the HTET KABAR database. It adds nullable `orders.customer_id`, an index, and the `customer_sessions` table. It does not delete or rewrite existing records; existing guest orders remain unowned and continue using the existing guest tracking flow.
