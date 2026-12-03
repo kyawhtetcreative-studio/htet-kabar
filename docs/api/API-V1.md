@@ -1,7 +1,7 @@
 # HTET KABAR API v1 — Implementation Notes
 
-- Status: Native mobile `/api/v1` contract/design only; browser Google OAuth now uses revocable rotating customer sessions, but mobile bearer-token routes are not integrated or deployed
-- Mobile build: Flutter analyze and Android debug APK CI succeeded on 2026-12-03
+- Status: Native mobile `/api/v1` routes and Google ID-token exchange are implemented on the integration branch; production OAuth configuration and end-to-end verification remain pending
+- Mobile build: previous Android CI build passed on 2026-12-03; the current client changes require a fresh workflow run
 - Base path: `/api/v1`
 - Transport: HTTPS in deployed environments
 - Canonical data store: existing HTET KABAR PostgreSQL database
@@ -56,7 +56,7 @@ These unversioned routes use the same revocable customer session as web Google O
 | GET | `/api/customer/orders/{orderCode}` | Read an order only when both order code and authenticated customer ID match |
 | POST | `/api/customer/orders/{orderCode}/payment` | Submit payment details/optional validated receipt for an owned order; remains pending for admin review |
 
-The mobile app still has no integrated native Google ID-token exchange to obtain a bearer token. These routes are therefore implemented for the existing web customer session first; native mobile sign-in and `/api/v1` endpoints remain separate outstanding work.
+The native app exchanges a Google ID token for a short-lived bearer access token and a rotating opaque refresh token. The server verifies the token signature, issuer, expiry and configured web-client audience through google-auth-library, and requires a verified email. Versioned customer routes reuse the hardened customer-owned order and manual-payment handlers; the payment-submission route maps to the existing pending-only review flow.
 
 ## Required additive migration
 
@@ -68,9 +68,9 @@ Before enabling authenticated mobile orders, review and apply `database/migratio
 
 - Payment receipt file upload. The current API accepts transaction details only. Receipt storage needs an approved private object-storage target, file-signature/size validation and owner-checked retrieval.
 - Cursor pagination (current order list is bounded by a maximum limit).
-- Mobile API server routes are not yet integrated into the hardened PR #1 server.
-- Flutter app source builds successfully in CI, but the current branch does not yet contain a complete mobile UI or live backend integration.
-- End-to-end API integration tests against a disposable PostgreSQL database.
+- Mobile API routes are implemented on the integration branch but still require PostgreSQL-backed endpoint tests and production smoke tests.
+- The Flutter UI and versioned server routes are integrated on this branch; current Flutter changes and PostgreSQL-backed mobile endpoint tests must pass CI before release.
+- End-to-end native Google sign-in and API integration tests against a disposable PostgreSQL database.
 
 ## Security and compatibility
 

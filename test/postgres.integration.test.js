@@ -164,6 +164,7 @@ test('PostgreSQL order and manual payment workflow', {
       TRUST_PROXY_HOPS: '0',
       PORT: String(port),
       GOOGLE_CLIENT_ID: '',
+      GOOGLE_WEB_CLIENT_ID: '',
       GOOGLE_CLIENT_SECRET: '',
       GOOGLE_REDIRECT_URI: ''
     },
@@ -265,6 +266,23 @@ test('PostgreSQL order and manual payment workflow', {
     const customerMe = await api('/api/customer/me', { cookie: customerCookie });
     assert.equal(customerMe.response.status, 200, customerMe.raw);
     assert.equal(customerMe.data.id, customerId);
+
+    const mobileConfig = await api('/api/v1/mobile-config');
+    assert.equal(mobileConfig.response.status, 200, mobileConfig.raw);
+    assert.equal(mobileConfig.data.googleServerClientId, null);
+    assert.match(mobileConfig.response.headers.get('cache-control') || '', /no-store/i);
+    const mobileGoogleUnavailable = await api('/api/v1/auth/google', {
+      method: 'POST', body: { idToken: 'synthetic-google-id-token-not-valid' }
+    });
+    assert.equal(mobileGoogleUnavailable.response.status, 503);
+    const mobileCatalog = await api('/api/v1/services');
+    assert.equal(mobileCatalog.response.status, 200, mobileCatalog.raw);
+    assert.ok(Array.isArray(mobileCatalog.data));
+    const mobileMe = await api('/api/v1/customer/me', {
+      headers: { Authorization: 'Bearer ' + customerToken }
+    });
+    assert.equal(mobileMe.response.status, 200, mobileMe.raw);
+    assert.equal(mobileMe.data.id, customerId);
 
     const refreshResponse = await api('/api/customer/refresh', {
       method: 'POST',
@@ -495,6 +513,30 @@ test('PostgreSQL order and manual payment workflow', {
     );
     assert.equal(ownedOrderRow.rows[0].customer_id, customerId);
     assert.equal(Number(ownedOrderRow.rows[0].price), 12345);
+
+    const mobileOwnedOrder = await api('/api/v1/customer/orders', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + customerToken },
+      body: {
+        phone,
+        serviceId,
+        packageName: 'Integration Package',
+        brief: 'Verify versioned mobile customer order ownership and database-derived pricing.'
+      }
+    });
+    assert.equal(mobileOwnedOrder.response.status, 201, mobileOwnedOrder.raw);
+    orderCodes.push(mobileOwnedOrder.data.order_code);
+    const mobileOrderDetail = await api('/api/v1/customer/orders/' + mobileOwnedOrder.data.order_code, {
+      headers: { Authorization: 'Bearer ' + customerToken }
+    });
+    assert.equal(mobileOrderDetail.response.status, 200, mobileOrderDetail.raw);
+    assert.equal(mobileOrderDetail.data.order_code, mobileOwnedOrder.data.order_code);
+    const mobileOrderList = await api('/api/v1/customer/orders', {
+      headers: { Authorization: 'Bearer ' + customerToken }
+    });
+    assert.equal(mobileOrderList.response.status, 200, mobileOrderList.raw);
+    assert.ok(mobileOrderList.data.some(item => item.order_code === mobileOwnedOrder.data.order_code));
+
     const customerOrderList = await api('/api/customer/orders', { cookie: customerCookie });
     assert.equal(customerOrderList.response.status, 200);
     assert.ok(customerOrderList.data.some(item => item.order_code === customerOwnedOrder.data.order_code));
@@ -547,6 +589,57 @@ test('PostgreSQL order and manual payment workflow', {
     });
     assert.equal(customerManualReview.response.status, 200, customerManualReview.raw);
     assert.equal(customerManualReview.data.status, 'rejected');
+
+    const mobilePayment = await api('/api/v1/customer/orders/' + mobileOwnedOrder.data.order_code + '/payment-submissions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + customerToken },
+      body: {
+        method,
+        reference: 'CI-MOBILE-' + suffix,
+        referenceLast6: '765432',
+        paidDate: new Date().toISOString().slice(0, 10),
+        paidTime: '12:36'
+      }
+    });
+    assert.equal(mobilePayment.response.status, 201, mobilePayment.raw);
+    const mobilePendingPayments = await api('/api/admin/payments', { cookie });
+    const mobilePendingPayment = mobilePendingPayments.data.find(item => item.order_code === mobileOwnedOrder.data.order_code);
+    assert.ok(mobilePendingPayment);
+    assert.equal(mobilePendingPayment.status, 'pending');
+    const mobileManualReview = await api('/api/admin/payments/' + mobilePendingPayment.id + '/review', {
+      method: 'PATCH', cookie, body: { status: 'rejected', note: 'Mobile payment remains manual.' }
+    });
+    assert.equal(mobileManualReview.response.status, 200, mobileManualReview.raw);
+    assert.equal(mobileManualReview.data.status, 'rejected');
+
+    const mobileSessionId = createSessionId();
+    const mobileRefreshToken = createRefreshToken();
+    await pool.query(
+      'INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,now()+interval \'30 days\')',
+      [mobileSessionId, customerId, hashRefreshToken(mobileRefreshToken)]
+    );
+    const mobileRefresh = await api('/api/v1/auth/refresh', {
+      method: 'POST', body: { refreshToken: mobileRefreshToken }
+    });
+    assert.equal(mobileRefresh.response.status, 200, mobileRefresh.raw);
+    assert.ok(mobileRefresh.data.accessToken);
+    assert.ok(mobileRefresh.data.refreshToken);
+    assert.notEqual(mobileRefresh.data.refreshToken, mobileRefreshToken);
+    const mobileClaims = jwt.verify(mobileRefresh.data.accessToken, jwtSecret, { algorithms: ['HS256'] });
+    const mobileOldSession = await pool.query('SELECT revoked_at,replaced_by FROM customer_sessions WHERE id=$1', [mobileSessionId]);
+    assert.ok(mobileOldSession.rows[0].revoked_at);
+    assert.equal(mobileOldSession.rows[0].replaced_by, mobileClaims.sessionId);
+    const mobileNewSession = await pool.query('SELECT refresh_token_hash,revoked_at FROM customer_sessions WHERE id=$1', [mobileClaims.sessionId]);
+    assert.equal(mobileNewSession.rows[0].refresh_token_hash, hashRefreshToken(mobileRefresh.data.refreshToken));
+    assert.equal(mobileNewSession.rows[0].revoked_at, null);
+    const mobileLogout = await api('/api/v1/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + mobileRefresh.data.accessToken },
+      body: { refreshToken: mobileRefresh.data.refreshToken }
+    });
+    assert.equal(mobileLogout.response.status, 200, mobileLogout.raw);
+    const mobileLoggedOutSession = await pool.query('SELECT revoked_at FROM customer_sessions WHERE id=$1', [mobileClaims.sessionId]);
+    assert.ok(mobileLoggedOutSession.rows[0].revoked_at);
 
     const replayedRefresh = await api('/api/customer/refresh', {
       method: 'POST',

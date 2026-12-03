@@ -20,6 +20,7 @@ const {validateOrderStatusTransition}=require('./lib/order-status');
 const {createOrderCode,normalizeOrderCode}=require('./lib/order-code');
 const {runMigrations}=require('./lib/migrations');
 const {ACCESS_TOKEN_SECONDS,REFRESH_TOKEN_SECONDS,createRefreshToken,hashRefreshToken,createSessionId}=require('./lib/customer-sessions');
+const {verifyGoogleIdToken}=require('./lib/google-id-token');
 
 const app=express();
 app.set('trust proxy',resolveTrustProxyHops(process.env));
@@ -205,6 +206,95 @@ async function requireCustomer(req,res,next){
   return res.status(503).json({error:'Customer session ကို စစ်ဆေး၍မရပါ။'});
  }
 }
+
+// Native mobile authentication uses Google-signed ID tokens and bearer sessions.
+app.get('/api/v1/mobile-config',customerAuthLimit,(req,res)=>{
+ const googleServerClientId=String(process.env.GOOGLE_WEB_CLIENT_ID||process.env.GOOGLE_CLIENT_ID||'').trim();
+ res.setHeader('Cache-Control','no-store');
+ return res.json({googleServerClientId:googleServerClientId||null});
+});
+app.post('/api/v1/auth/google',customerAuthLimit,async(req,res)=>{
+ const idToken=req.body?.idToken;
+ const audience=String(process.env.GOOGLE_WEB_CLIENT_ID||process.env.GOOGLE_CLIENT_ID||'').trim();
+ if(!audience)return res.status(503).json({error:'Google Login ကို Server မှာ မသတ်မှတ်ရသေးပါ။'});
+ if(typeof idToken!=='string'||!idToken.trim())return res.status(400).json({error:'Google ID Token လိုအပ်ပါသည်။'});
+ let identity;
+ try{identity=await verifyGoogleIdToken(idToken,audience);}
+ catch{return res.status(401).json({error:'Google Account အတည်ပြု၍မရပါ။ ပြန်လည် Login ဝင်ပါ။'});}
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const customer=(await client.query(
+   'INSERT INTO customers(provider,provider_id,email,name,avatar_url) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,provider_id) DO UPDATE SET email=EXCLUDED.email,name=EXCLUDED.name,avatar_url=EXCLUDED.avatar_url,last_login_at=now() RETURNING id,provider,email,name,avatar_url',
+   ['google',identity.providerId,identity.email,identity.name,identity.avatarUrl]
+  )).rows[0];
+  const sessionId=createSessionId(),refreshToken=createRefreshToken();
+  const expiresAt=new Date(Date.now()+REFRESH_TOKEN_SECONDS*1000);
+  await client.query('INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,$4)',[sessionId,customer.id,hashRefreshToken(refreshToken),expiresAt]);
+  await client.query('COMMIT');
+  const accessToken=jwt.sign({customerId:customer.id,provider:customer.provider,email:customer.email,sessionId},SECRET,{expiresIn:ACCESS_TOKEN_SECONDS});
+  res.setHeader('Cache-Control','no-store');
+  return res.status(201).json({accessToken,refreshToken,tokenType:'Bearer',expiresIn:ACCESS_TOKEN_SECONDS,refreshExpiresIn:REFRESH_TOKEN_SECONDS,customer});
+ }catch{
+  try{await client.query('ROLLBACK');}catch{}
+  return res.status(500).json({error:'Customer account ဖန်တီး၍မရပါ။'});
+ }finally{client.release();}
+});
+app.post('/api/v1/auth/refresh',customerRefreshLimit,async(req,res)=>{
+ const token=req.body?.refreshToken;
+ let tokenHash;
+ try{tokenHash=hashRefreshToken(token);}catch{return res.status(401).json({error:'Refresh session မမှန်ပါ။'});}
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const current=(await client.query('SELECT id,customer_id,expires_at,revoked_at FROM customer_sessions WHERE refresh_token_hash=$1 FOR UPDATE',[tokenHash])).rows[0];
+  if(!current){await client.query('ROLLBACK');return res.status(401).json({error:'Refresh session မတွေ့ပါ။'});}
+  if(current.revoked_at){
+   await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1 AND revoked_at IS NULL',[current.customer_id]);
+   await client.query('COMMIT');
+   res.setHeader('Cache-Control','no-store');
+   return res.status(401).json({error:'Refresh token ပြန်လည်အသုံးပြုမှု တွေ့ရှိပါသည်။ လုံခြုံရေးအတွက် အခြား session များကိုလည်း ပိတ်သိမ်းထားပါသည်။ ပြန်လည် Login ဝင်ပါ။'});
+  }
+  if(new Date(current.expires_at)<=new Date()){
+   await client.query('UPDATE customer_sessions SET revoked_at=now() WHERE id=$1',[current.id]);
+   await client.query('COMMIT');
+   res.setHeader('Cache-Control','no-store');
+   return res.status(401).json({error:'Refresh session သက်တမ်းကုန်ပါပြီ။ ပြန်လည် Login ဝင်ပါ။'});
+  }
+  const nextId=createSessionId(),nextToken=createRefreshToken(),expiresAt=new Date(Date.now()+REFRESH_TOKEN_SECONDS*1000);
+  await client.query('INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,$4)',[nextId,current.customer_id,hashRefreshToken(nextToken),expiresAt]);
+  await client.query('UPDATE customer_sessions SET revoked_at=now(),replaced_by=$1 WHERE id=$2',[nextId,current.id]);
+  const customer=(await client.query('SELECT id,provider,email FROM customers WHERE id=$1',[current.customer_id])).rows[0];
+  if(!customer)throw new Error('Customer account not found');
+  await client.query('COMMIT');
+  const accessToken=jwt.sign({customerId:customer.id,provider:customer.provider,email:customer.email,sessionId:nextId},SECRET,{expiresIn:ACCESS_TOKEN_SECONDS});
+  res.setHeader('Cache-Control','no-store');
+  return res.json({accessToken,refreshToken:nextToken,tokenType:'Bearer',expiresIn:ACCESS_TOKEN_SECONDS,refreshExpiresIn:REFRESH_TOKEN_SECONDS});
+ }catch{
+  try{await client.query('ROLLBACK');}catch{}
+  return res.status(500).json({error:'Customer session အသစ်ပြုလုပ်၍မရပါ။'});
+ }finally{client.release();}
+});
+app.post('/api/v1/auth/logout',customerAuthLimit,async(req,res)=>{
+ const refreshToken=req.body?.refreshToken;
+ let refreshHash=null,sessionId=null;
+ try{if(refreshToken)refreshHash=hashRefreshToken(refreshToken);}catch{}
+ const bearer=String(req.get('authorization')||'').match(/^Bearer\s+(.+)$/i);
+ try{
+  if(bearer){
+   const claims=jwt.verify(bearer[1],SECRET,{algorithms:['HS256']});
+   if(isCustomerSessionClaims(claims)&&typeof claims.sessionId==='string')sessionId=claims.sessionId;
+  }
+ }catch{}
+ if(refreshHash||sessionId){
+  try{
+   await pool.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE ($1::uuid IS NOT NULL AND id=$1::uuid) OR ($2::text IS NOT NULL AND refresh_token_hash=$2)',[sessionId,refreshHash]);
+  }catch{return res.status(500).json({error:'Logout session ပိတ်သိမ်း၍မရပါ။'});}
+ }
+ res.setHeader('Cache-Control','no-store');
+ return res.json({ok:true});
+});
+
 app.post('/api/customer/refresh',sameOrigin,customerRefreshLimit,async(req,res)=>{
  const token=req.cookies.hk_customer_refresh;
  if(!token)return res.status(401).json({error:'Refresh session မရှိပါ။'});
@@ -252,6 +342,17 @@ app.post('/api/customer/logout',sameOrigin,async(req,res)=>{
  res.setHeader('Set-Cookie',[`hk_customer=; ${cookieOpts(0)}`,`hk_customer_refresh=; ${cookieOpts(0)}`]);
  res.setHeader('Cache-Control','no-store');
  return res.json({ok:true});
+});
+
+
+// Versioned mobile routes reuse the hardened customer handlers below.
+app.use('/api/v1',apiLimit,(req,res,next)=>{
+ const [pathname,query]=req.url.split('?',2);
+ const normalizedPath=pathname.endsWith('/payment-submissions')
+  ? pathname.slice(0,-'/payment-submissions'.length)+'/payment'
+  : pathname;
+ req.url='/api'+normalizedPath+(query===undefined?'':'?'+query);
+ return next();
 });
 
 app.get('/api/health',async(req,res)=>{const health=await checkDatabase(pool);res.status(health.status).json(health.body);});

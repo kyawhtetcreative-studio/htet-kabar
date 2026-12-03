@@ -1,14 +1,20 @@
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+String _normalizeBaseUrl(String value) =>
+    value.endsWith('/') ? value : '$value/';
+
+String _normalizeApiPath(String value) =>
+    value.startsWith('/') ? value.substring(1) : value;
+
 class ApiClient {
   ApiClient({FlutterSecureStorage? storage})
       : _storage = storage ?? const FlutterSecureStorage(),
         _dio = Dio(BaseOptions(
-          baseUrl: const String.fromEnvironment(
+          baseUrl: _normalizeBaseUrl(const String.fromEnvironment(
             'API_BASE_URL',
             defaultValue: 'https://htet-kabar.onrender.com/api/v1',
-          ),
+          )),
           connectTimeout: const Duration(seconds: 20),
           receiveTimeout: const Duration(seconds: 25),
           headers: const {'Accept': 'application/json'},
@@ -41,7 +47,7 @@ class ApiClient {
 
     try {
       return await _dio.request<dynamic>(
-        path,
+        _normalizeApiPath(path),
         data: data,
         queryParameters: queryParameters,
         options: Options(method: method, headers: headers),
@@ -94,8 +100,8 @@ class ApiClient {
       throw StateError('No refresh token is stored.');
     }
 
-    final response = await Dio(BaseOptions(baseUrl: _dio.options.baseUrl)).post(
-      '/auth/refresh',
+    final response = await _dio.post(
+      'auth/refresh',
       data: {'refreshToken': refreshToken},
     );
     await storeSession(Map<String, dynamic>.from(response.data as Map));

@@ -27,6 +27,8 @@ The backend requires:
 
 Do not paste either value into GitHub, source files, screenshots, or chat. Add them only in the Render service's Environment page. Use Render's database connection reference/selector where available so the internal URL is not copied through an exposed channel.
 
+Native mobile Google sign-in additionally uses `GOOGLE_WEB_CLIENT_ID`, set to the public Web application OAuth client ID in the same Google Cloud project as the Android OAuth client. If omitted, the backend falls back to `GOOGLE_CLIENT_ID`. This value is an OAuth client identifier, not a client secret; never put `GOOGLE_CLIENT_SECRET` in the APK. The `/api/v1/mobile-config` endpoint returns only this client ID.
+
 The service also supports first-time admin seeding:
 
 - `ADMIN_EMAIL`
@@ -68,7 +70,7 @@ The command never prints environment values. A pass only confirms configuration 
 
 ## Local validation
 
-Use Node.js 24 LTS (matching the PR CI configuration) and run:
+The repository pins Node.js 24.22.1 in `.node-version` and `package.json` to match Render and CI. Use Node.js 24 LTS (matching the PR CI configuration) and run:
 
 ```powershell
 npm ci

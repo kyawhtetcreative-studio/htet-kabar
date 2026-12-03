@@ -253,7 +253,7 @@ class _HomePageState extends State<HomePage> {
       setState(() => _busy = true);
       try {
         final response = await widget.api.post(
-          '/orders',
+          '/customer/orders',
           data: {
             'customerName': name.text.trim(),
             'phone': phone.text.trim(),
@@ -286,9 +286,8 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     try {
-      final response = await widget.api.get('/orders');
-      final data = Map<String, dynamic>.from(response.data as Map);
-      final orders = (data['items'] as List<dynamic>)
+      final response = await widget.api.get('/customer/orders');
+      final orders = (response.data as List<dynamic>)
           .map((item) => Map<String, dynamic>.from(item as Map))
           .toList();
       if (!mounted) return;
@@ -440,7 +439,7 @@ class _HomePageState extends State<HomePage> {
     if (confirmed == true) {
       try {
         await widget.api.post(
-          '/orders/${order['order_code']}/payment-submissions',
+          '/customer/orders/${order['order_code']}/payment-submissions',
           data: {
             'phone': phone.text.trim(),
             'method': method.text.trim(),
