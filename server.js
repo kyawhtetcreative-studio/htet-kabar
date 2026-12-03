@@ -214,11 +214,17 @@ app.post('/api/customer/refresh',sameOrigin,customerRefreshLimit,async(req,res)=
   await client.query('BEGIN');
   const current=(await client.query('SELECT id,customer_id,expires_at,revoked_at FROM customer_sessions WHERE refresh_token_hash=$1 FOR UPDATE',[tokenHash])).rows[0];
   if(!current){await client.query('ROLLBACK');return res.status(401).json({error:'Refresh session မတွေ့ပါ။'});}
-  if(current.revoked_at||new Date(current.expires_at)<=new Date()){
+  if(current.revoked_at){
    await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1 AND revoked_at IS NULL',[current.customer_id]);
    await client.query('COMMIT');
    res.setHeader('Set-Cookie',[`hk_customer=; ${cookieOpts(0)}`,`hk_customer_refresh=; ${cookieOpts(0)}`]);
-   return res.status(401).json({error:'Refresh token ပြန်လည်အသုံးပြုမှု သို့မဟုတ် သက်တမ်းကုန်မှု တွေ့ရှိပါသည်။ ပြန်လည် Login ဝင်ပါ။'});
+   return res.status(401).json({error:'Refresh token ပြန်လည်အသုံးပြုမှု တွေ့ရှိပါသည်။ လုံခြုံရေးအတွက် အခြား session များကိုလည်း ပိတ်သိမ်းထားပါသည်။ ပြန်လည် Login ဝင်ပါ။'});
+  }
+  if(new Date(current.expires_at)<=new Date()){
+   await client.query('UPDATE customer_sessions SET revoked_at=now() WHERE id=$1',[current.id]);
+   await client.query('COMMIT');
+   res.setHeader('Set-Cookie',[`hk_customer=; ${cookieOpts(0)}`,`hk_customer_refresh=; ${cookieOpts(0)}`]);
+   return res.status(401).json({error:'Refresh session သက်တမ်းကုန်ပါပြီ။ ပြန်လည် Login ဝင်ပါ။'});
   }
   const nextId=createSessionId(),nextToken=createRefreshToken(),expiresAt=new Date(Date.now()+REFRESH_TOKEN_SECONDS*1000);
   await client.query('INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,$4)',[nextId,current.customer_id,hashRefreshToken(nextToken),expiresAt]);
