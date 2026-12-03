@@ -111,3 +111,17 @@ The browser refresh endpoint rotates the refresh token transactionally, revokes 
 Pure helper tests cover opaque refresh-token format, SHA-256 hashing, malformed input rejection, UUID session IDs and configured token lifetimes. The database migration is additive and the existing startup migration runner applies migrations before the web server begins listening.
 
 Limitations still outstanding: the mobile `/api/v1` routes and native Google ID-token verifier are not integrated; mobile bearer-token authentication is not yet supported by the server; mobile customer-owned order creation/listing/payment submission is not implemented; receipt upload remains unimplemented. No live database migration, OAuth sign-in, session rotation, or browser end-to-end test has been performed because production DB credentials are not configured and no disposable runtime DB was available in this work session.
+
+## Customer-owned order/payment routes (2026-12-03)
+
+The hardened server now accepts a server-issued customer access JWT from either the existing HttpOnly customer cookie or an explicit Bearer authorization header. Both forms must contain a valid customer ID and active `customer_sessions` row.
+
+Added customer-scoped endpoints:
+- `GET /api/customer/orders`: lists up to 100 orders for the authenticated customer only.
+- `POST /api/customer/orders`: creates an order with `customer_id` taken from the authenticated session; the selected active service/package and price are loaded from PostgreSQL rather than trusting a client-supplied total.
+- `GET /api/customer/orders/:code`: retrieves only an order whose code and `customer_id` both match.
+- `POST /api/customer/orders/:code/payment`: locks an owned order, uses existing payment and receipt validators, rejects already-paid or already-pending submissions, stores the payment as submitted, and leaves approval/rejection to the human admin dashboard.
+
+Cookie-authenticated writes retain same-origin protection. Bearer-authenticated writes do not rely on browser cookies and therefore bypass the cookie CSRF origin check only after the customer authentication middleware has validated the bearer token. These routes do not expose admin functions.
+
+Static contract tests now assert bearer/session checks, customer ownership filters, database-derived package pricing, and the pending-only manual payment gate. They do not replace live PostgreSQL integration tests. The native Google ID-token exchange, native mobile token acquisition, `/api/v1` routes, receipt-storage review for mobile, and browser/mobile E2E remain outstanding.
