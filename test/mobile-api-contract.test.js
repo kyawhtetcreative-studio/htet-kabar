@@ -26,7 +26,8 @@ test('mobile refresh rotates hashed refresh tokens and logout revokes the sessio
 });
 
 test('versioned mobile paths reuse the hardened customer API handlers', () => {
-  assert.ok(server.includes("app.use('/api/v1',apiLimit"));
+  assert.ok(server.includes("if(!pathname.startsWith('/api/v1/'))return next()"));
+  assert.ok(server.includes('return apiLimit(req,res,next)'));
   assert.ok(server.includes('payment-submissions'));
   assert.ok(server.includes("req.url='/api'+normalizedPath"));
   assert.ok(server.includes("app.get('/api/customer/orders'"));

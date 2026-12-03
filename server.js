@@ -46,7 +46,12 @@ const apiLimit=rateLimit({windowMs:15*60*1000,limit:300,standardHeaders:true,leg
 const adminApiLimit=rateLimit({windowMs:15*60*1000,limit:120,standardHeaders:true,legacyHeaders:false,message:{error:'Admin request များလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
 const loginLimit=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'Login ကြိုးစားမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
 const orderTrackLimit=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false,message:{error:'Order စစ်ဆေးမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
-app.use('/api',apiLimit);
+app.use((req,res,next)=>{
+ const pathname=req.url.split('?',1)[0];
+ if(pathname.startsWith('/api/v1/'))return next();
+ if(pathname.startsWith('/api/'))return apiLimit(req,res,next);
+ return next();
+});
 app.use('/api/admin',adminApiLimit);
 const seed=[
 {name:'ဂရပ်ဖစ်ဒီဇိုင်း',slug:'graphic-design',icon:'✦',description:'Logo၊ Poster၊ Banner၊ Social Media Design၊ Branding နှင့် ကြော်ငြာဒီဇိုင်းများ။',packages:[{name:'Basic Design',price:25000,description:'ဒီဇိုင်းတစ်ခု၊ ပြင်ဆင်မှု ၂ ကြိမ်'},{name:'Standard Design',price:50000,description:'ဒီဇိုင်း ၂ မျိုး၊ ပြင်ဆင်မှု ၃ ကြိမ်'},{name:'Premium Design',price:100000,description:'Premium creative နှင့် source file'}]},
@@ -295,6 +300,20 @@ app.post('/api/v1/auth/logout',customerAuthLimit,async(req,res)=>{
  return res.json({ok:true});
 });
 
+// Versioned mobile routes reuse the hardened customer handlers below.
+app.use((req,res,next)=>{
+ const [pathname,query]=req.url.split('?',2);
+ if(!pathname.startsWith('/api/v1/'))return next();
+ return apiLimit(req,res,()=>{
+  const mobilePath=pathname.slice('/api/v1'.length);
+  const normalizedPath=mobilePath.endsWith('/payment-submissions')
+   ? mobilePath.slice(0,-'/payment-submissions'.length)+'/payment'
+   : mobilePath;
+  req.url='/api'+normalizedPath+(query===undefined?'':'?'+query);
+  return next();
+ });
+});
+
 app.post('/api/customer/refresh',sameOrigin,customerRefreshLimit,async(req,res)=>{
  const token=req.cookies.hk_customer_refresh;
  if(!token)return res.status(401).json({error:'Refresh session မရှိပါ။'});
@@ -344,19 +363,6 @@ app.post('/api/customer/logout',sameOrigin,async(req,res)=>{
  return res.json({ok:true});
 });
 
-
-// Versioned mobile routes reuse the hardened customer handlers below.
-app.use('/api/v1',apiLimit);
-app.use((req,res,next)=>{
- const [pathname,query]=req.url.split('?',2);
- if(!pathname.startsWith('/api/v1/'))return next();
- const mobilePath=pathname.slice('/api/v1'.length);
- const normalizedPath=mobilePath.endsWith('/payment-submissions')
-  ? mobilePath.slice(0,-'/payment-submissions'.length)+'/payment'
-  : mobilePath;
- req.url='/api'+normalizedPath+(query===undefined?'':'?'+query);
- return next();
-});
 
 app.get('/api/health',async(req,res)=>{const health=await checkDatabase(pool);res.status(health.status).json(health.body);});
 app.get('/api/services',async(req,res)=>{try{const result=await pool.query('SELECT * FROM services WHERE active=true ORDER BY id');res.json(result.rows.map(publicService));}catch(e){res.status(500).json({error:'Service စာရင်းရယူ၍မရပါ။'});}});
