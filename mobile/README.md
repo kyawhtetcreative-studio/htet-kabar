@@ -1,8 +1,8 @@
 # HTET KABAR Flutter Android customer app
 
-This directory contains the Flutter customer-app source. The Android host project is generated in CI using Flutter 3.50.1 and package ID `com.htetkabar.app`.
+This directory contains the Flutter customer-app source copied to the isolated integration branch for review. The server-side `/api/v1` routes are not yet integrated, so this app is not ready for production use. The Android host project is generated in CI using Flutter 3.50.1 and package ID `com.htetkabar.app`.
 
-## Current customer features
+## Intended customer features (server integration and CI verification pending)
 
 - Burmese / English language toggle
 - Public service and package catalog from `/api/v1/services`
@@ -13,7 +13,7 @@ This directory contains the Flutter customer-app source. The Android host projec
 
 ## Build
 
-Push changes to the feature branch or run the **HTET KABAR Android APK** workflow manually in GitHub Actions. The workflow generates the Android platform host, resolves Flutter packages, analyzes the Dart source, builds a debug APK, and publishes it as an Actions artifact.
+Push changes to `integration/pr1-pr2-review-20261203` or run the **HTET KABAR Android APK** workflow manually in GitHub Actions. The workflow generates the Android platform host, resolves Flutter packages, analyzes the Dart source, builds a debug APK, and publishes it as an Actions artifact.
 
 The current source-only layout is intentional while the local Flutter SDK setup is incomplete. CI generates the native Android project rather than committing generated Gradle files.
 
@@ -29,5 +29,5 @@ The backend's `GOOGLE_WEB_CLIENT_ID` (or existing web `GOOGLE_CLIENT_ID`) is ret
 ## Important limits
 
 - Payment receipt image upload is not enabled yet. It requires an approved private storage bucket and server-side file validation.
-- Authenticated mobile orders require reviewed migration `database/migrations/003_mobile_customer_sessions.sql`. This migration has not been applied to production.
+- Authenticated mobile orders require reviewed migration `database/migrations/009_mobile_customer_sessions.sql`. This migration has not been applied to production.
 - The app is customer-only; it contains no admin screens or admin credentials.
