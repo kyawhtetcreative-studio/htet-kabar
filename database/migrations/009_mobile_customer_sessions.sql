@@ -1,7 +1,8 @@
+BEGIN;
+
 -- Mobile customer ownership and refresh-session storage.
 -- Renumbered to 009 because PR #1 already owns migration versions 003-008.
 -- Additive only: existing guest orders remain valid (customer_id stays nullable).
-BEGIN;
 
 ALTER TABLE orders
   ADD COLUMN IF NOT EXISTS customer_id INTEGER
