@@ -7,14 +7,20 @@ if (!databaseUrl) {
   console.error('DATABASE_URL is required to run database migrations.');
   process.exitCode = 1;
 } else {
-  const normalizedUrl = databaseUrl.toLowerCase();
-  const ssl = normalizedUrl.includes('sslmode=require')
-    || normalizedUrl.includes('sslmode=no-verify')
-    || normalizedUrl.includes('supabase.co')
-    || normalizedUrl.includes('neon.tech')
-    || normalizedUrl.includes('render.com')
-    ? { rejectUnauthorized: false }
-    : undefined;
+  let ssl;
+  try {
+    const parsed = new URL(databaseUrl);
+    const hostname = parsed.hostname.toLowerCase();
+    const managedHost = ['supabase.co', 'neon.tech', 'render.com']
+      .some(domain => hostname === domain || hostname.endsWith('.' + domain));
+    const sslMode = parsed.searchParams.get('sslmode');
+    if (managedHost || sslMode === 'require' || sslMode === 'no-verify') {
+      ssl = { rejectUnauthorized: false };
+    }
+  } catch {
+    console.error('DATABASE_URL must be a valid PostgreSQL URL.');
+    process.exitCode = 1;
+  }
   const pool = new Pool({ connectionString: databaseUrl, ssl });
   runMigrations(pool)
     .then(result => {
