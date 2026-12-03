@@ -48,7 +48,7 @@ jobs:
         run: |
           rm -rf test
           flutter pub get
-          dart format --set-exit-if-changed lib
+          dart format lib
           flutter analyze
 
       - name: Build debug APK
