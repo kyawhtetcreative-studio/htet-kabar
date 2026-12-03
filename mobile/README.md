@@ -1,8 +1,8 @@
 # HTET KABAR Flutter Android customer app
 
-This directory contains the Flutter customer-app source copied to the isolated integration branch for review. The `/api/v1` mobile routes and native Google ID-token exchange are implemented on the integration branch. Production OAuth configuration, PostgreSQL-backed endpoint verification, and release signing are still pending. The Android host project is generated in CI using Flutter 3.50.1 and package ID `com.htetkabar.app`.
+This directory contains the Flutter customer-app source copied to the isolated integration branch for review. The `/api/v1` mobile routes and native Google ID-token exchange are implemented on the integration branch. Production OAuth configuration, real Google sign-in/device E2E, and signed release builds are still pending. The Android host project is generated in CI using Flutter 3.50.1 and package ID `com.htetkabar.app`.
 
-## Intended customer features (server integration and CI verification pending)
+## Customer features (implemented on the integration branch; production setup pending)
 
 - Burmese / English language toggle
 - Public service and package catalog from `/api/v1/services`
