@@ -167,3 +167,10 @@ Gemini AI and n8n integration, agent permissions, tool execution, and the Admin 
 - These checks prevent a valid customer or mobile access token from being copied into the admin cookie, and prevent an admin token from being reused as a customer cookie.
 - Existing web admin and Google customer sessions keep their current claim shape, so this guard does not require a forced logout. Tokens remain signed with the private `JWT_SECRET`; never expose or reuse that secret outside the server.
 - Keep role-separation tests in `test/auth-claims.test.js` and the PostgreSQL integration suite. Any future token format or provider must update the guards and tests deliberately.
+
+## Google OAuth PKCE
+
+- The Google authorization request uses PKCE with the `S256` challenge method. The verifier is stored only in a short-lived, HttpOnly, SameSite=Lax cookie and is sent to Google's token endpoint during code exchange.
+- The state and verifier cookies are cleared on every callback path, including denied or malformed callbacks. The callback response is marked `Cache-Control: no-store`.
+- Keep Google client credentials in Render environment variables. Never put the verifier, authorization code, client secret, or access token in logs or URLs.
+- PKCE supplements the existing one-time state cookie; it does not replace state validation.
