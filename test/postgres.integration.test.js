@@ -274,8 +274,8 @@ test('PostgreSQL order and manual payment workflow', {
       ? refreshResponse.response.headers.getSetCookie()
       : [refreshResponse.response.headers.get('set-cookie') || ''];
     const refreshCookieHeader = refreshSetCookies.join(', ');
-    const refreshedAccessMatch = refreshCookieHeader.match(/(?:^|,\\s*)hk_customer=([^;,\\s]+)/);
-    const refreshedRefreshMatch = refreshCookieHeader.match(/(?:^|,\\s*)hk_customer_refresh=([^;,\\s]+)/);
+    const refreshedAccessMatch = refreshCookieHeader.match(/(?:^|,\s*)hk_customer=([^;,\s]+)/);
+    const refreshedRefreshMatch = refreshCookieHeader.match(/(?:^|,\s*)hk_customer_refresh=([^;,\s]+)/);
     assert.ok(refreshedAccessMatch, 'Refresh response should set a new access cookie.');
     assert.ok(refreshedRefreshMatch, 'Refresh response should rotate the refresh cookie.');
     const previousSession = await pool.query('SELECT revoked_at,replaced_by FROM customer_sessions WHERE id=$1', [customerSessionId]);
