@@ -1,9 +1,9 @@
 name: Node validation
 on:
   push:
-    branches: [main]
+    branches: [main, integration/pr1-pr2-review-20261203]
   pull_request:
-    branches: [main]
+    branches: [main, integration/pr1-pr2-review-20261203]
 jobs:
   validate:
     runs-on: ubuntu-latest
