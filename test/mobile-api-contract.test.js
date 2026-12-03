@@ -9,16 +9,18 @@ const apiDoc = fs.readFileSync(path.join(root, 'docs/api/API-V1.md'), 'utf8');
 const mobileSource = fs.readFileSync(path.join(root, 'mobile/lib/api_client.dart'), 'utf8');
 
 test('mobile customer migration is additive and preserves guest orders', () => {
+  assert.match(migration, /^BEGIN;/);
   assert.match(migration, /ADD COLUMN IF NOT EXISTS customer_id INTEGER/i);
   assert.match(migration, /CREATE TABLE IF NOT EXISTS customer_sessions/i);
   assert.match(migration, /ON DELETE SET NULL/i);
   assert.match(migration, /refresh_token_hash TEXT NOT NULL UNIQUE/i);
+  assert.match(migration, /COMMIT;\s*$/);
   assert.doesNotMatch(migration, /\b(DROP|TRUNCATE|DELETE FROM)\b/i);
 });
 
 test('documented mobile API contract scopes orders to authenticated customers', () => {
-  assert.match(apiDoc, /POST \| `?\/orders`? \| Create an order owned by the authenticated customer/);
-  assert.match(apiDoc, /GET \| `?\/orders\/\{orderCode\}`? \| Read only an order owned by that customer/);
+  assert.ok(apiDoc.includes('| POST | `/orders` | Create an order owned by the authenticated customer |'));
+  assert.ok(apiDoc.includes('| GET | `/orders/{orderCode}` | Read only an order owned by that customer |'));
   assert.match(apiDoc, /customer ID/);
 });
 
