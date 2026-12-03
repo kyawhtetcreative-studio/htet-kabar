@@ -132,3 +132,8 @@ The public web customer account now routes signed-in order creation and payment 
 The dedicated PostgreSQL integration test has been updated to seed a real customer session row, verify refresh-token rotation and session replacement, verify revoked-refresh-token replay revokes active sessions, create and list a customer-owned order, submit a customer-owned payment that remains pending, and verify a second customer cannot read the first customer's order. These checks run only when the CI job enables its dedicated isolated `htet_kabar_test` database; the ordinary Node test suite includes static contract checks but does not prove production database behavior.
 
 Current head verification is running in GitHub Actions; do not treat the code as validated until the latest Node validation run completes successfully.
+## Latest CI result (2026-12-03)
+
+Node validation workflow run `47036183997` passed on commit `7d50392a52ad1232815a0be989780531433472b4`. The run completed `npm ci`, `npm run check`, and `npm test` successfully, including the dedicated PostgreSQL 16 integration test job. The integration test covers a local disposable `htet_kabar_test` database only; this is not a production backup/restore rehearsal and does not verify the Render production database.
+
+The prior run `47035899124` failed because the old integration fixture still minted a stateless customer JWT without a `customer_sessions` row. The test fixture was corrected to create a hashed refresh-token session, then expanded to exercise refresh rotation/replay revocation, authenticated customer order creation/listing, cross-customer order isolation and pending payment/manual admin review. The corrected run is green; do not treat the earlier failure as the final branch status.
