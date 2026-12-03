@@ -5,6 +5,7 @@ const path=require('node:path');
 const bcrypt=require('bcryptjs');
 const jwt=require('jsonwebtoken');
 const {isAdminSessionClaims,isCustomerSessionClaims}=require('./lib/auth-claims');
+const {createPkcePair,isValidPkceVerifier,timingSafeStringEqual}=require('./lib/google-oauth');
 const {Pool}=require('pg');
 const helmet=require('helmet');
 const {rateLimit}=require('express-rate-limit');
@@ -151,16 +152,28 @@ function cookieOpts(maxAge){return `HttpOnly; SameSite=Lax; Path=/; Max-Age=${ma
 app.get('/auth/google/start',customerAuthLimit,(req,res)=>{
  if(!process.env.GOOGLE_CLIENT_ID||!process.env.GOOGLE_CLIENT_SECRET||!process.env.GOOGLE_REDIRECT_URI)return res.status(503).send('Google Login ကို Admin က OAuth Credentials ထည့်ပြီးမှ ဖွင့်နိုင်ပါမည်။');
  const state=require('node:crypto').randomBytes(24).toString('hex');
- res.setHeader('Set-Cookie',`hk_oauth_state=${state}; ${cookieOpts(600)}`);
- const params=new URLSearchParams({client_id:process.env.GOOGLE_CLIENT_ID,redirect_uri:process.env.GOOGLE_REDIRECT_URI,response_type:'code',scope:'openid email profile',state,prompt:'select_account'});
+ const pkce=createPkcePair();
+ res.setHeader('Set-Cookie',[
+  `hk_oauth_state=${state}; ${cookieOpts(600)}`,
+  `hk_oauth_verifier=${pkce.verifier}; ${cookieOpts(600)}`
+ ]);
+ const params=new URLSearchParams({client_id:process.env.GOOGLE_CLIENT_ID,redirect_uri:process.env.GOOGLE_REDIRECT_URI,response_type:'code',scope:'openid email profile',state,prompt:'select_account',code_challenge:pkce.challenge,code_challenge_method:'S256'});
  res.redirect('https://accounts.google.com/o/oauth2/v2/auth?'+params.toString());
 });
 app.get('/auth/google/callback',customerAuthLimit,async(req,res)=>{
- const state=String(req.query.state||''),saved=req.cookies.hk_oauth_state||'',code=String(req.query.code||'');
- const cookieHeaders=[`hk_oauth_state=; ${cookieOpts(0)}`];
- if(!state||!saved||state!==saved||!code)return res.redirect('/?login=failed');
+ const state=typeof req.query.state==='string'?req.query.state:'';
+ const saved=typeof req.cookies.hk_oauth_state==='string'?req.cookies.hk_oauth_state:'';
+ const code=typeof req.query.code==='string'?req.query.code:'';
+ const verifier=typeof req.cookies.hk_oauth_verifier==='string'?req.cookies.hk_oauth_verifier:'';
+ const cookieHeaders=[
+  `hk_oauth_state=; ${cookieOpts(0)}`,
+  `hk_oauth_verifier=; ${cookieOpts(0)}`
+ ];
+ res.setHeader('Cache-Control','no-store');
+ res.setHeader('Set-Cookie',cookieHeaders);
+ if(!state||!saved||!timingSafeStringEqual(state,saved)||!code||!isValidPkceVerifier(verifier))return res.redirect('/?login=failed');
  try{
-  const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code,client_id:process.env.GOOGLE_CLIENT_ID,client_secret:process.env.GOOGLE_CLIENT_SECRET,redirect_uri:process.env.GOOGLE_REDIRECT_URI,grant_type:'authorization_code'})});
+  const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code,client_id:process.env.GOOGLE_CLIENT_ID,client_secret:process.env.GOOGLE_CLIENT_SECRET,redirect_uri:process.env.GOOGLE_REDIRECT_URI,grant_type:'authorization_code',code_verifier:verifier})});
   if(!tokenResponse.ok)return res.redirect('/?login=failed');
   const tokens=await tokenResponse.json();
   const userResponse=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:'Bearer '+tokens.access_token}});
