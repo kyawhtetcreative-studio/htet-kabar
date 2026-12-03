@@ -1,6 +1,6 @@
 # HTET KABAR API v1 — Implementation Notes
 
-- Status: Implemented on feature branch; not deployed
+- Status: Contract/design only on the integration branch; server routes are not integrated or deployed
 - Base path: `/api/v1`
 - Transport: HTTPS in deployed environments
 - Canonical data store: existing HTET KABAR PostgreSQL database
@@ -46,7 +46,7 @@ Payment submissions remain pending until a human admin reviews them in the exist
 
 ## Required additive migration
 
-Before enabling authenticated mobile orders, review and apply `database/migrations/003_mobile_customer_sessions.sql` to the HTET KABAR database. It adds nullable `orders.customer_id`, an index, and the `customer_sessions` table. It does not delete or rewrite existing records; existing guest orders remain unowned and continue using the existing guest tracking flow.
+Before enabling authenticated mobile orders, review and apply `database/migrations/009_mobile_customer_sessions.sql` to the HTET KABAR database. It adds nullable `orders.customer_id`, an index, and the `customer_sessions` table. It does not delete or rewrite existing records; existing guest orders remain unowned and continue using the existing guest tracking flow.
 
 **Do not apply this migration to the unrelated Finance Manager Supabase project.** Do not apply it to production until a verified backup exists, restore has been rehearsed, and the owner approves the maintenance action.
 
@@ -54,8 +54,9 @@ Before enabling authenticated mobile orders, review and apply `database/migratio
 
 - Payment receipt file upload. The current API accepts transaction details only. Receipt storage needs an approved private object-storage target, file-signature/size validation and owner-checked retrieval.
 - Cursor pagination (current order list is bounded by a maximum limit).
-- Native Flutter app UI and Google Credential Manager integration.
-- API integration tests against a disposable PostgreSQL database.
+- Mobile API server routes are not yet integrated into the hardened PR #1 server.
+- Native Flutter UI source has been copied for review; CI build/analyze is still pending.
+- End-to-end API integration tests against a disposable PostgreSQL database.
 
 ## Security and compatibility
 
