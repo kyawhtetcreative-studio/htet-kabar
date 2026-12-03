@@ -11,6 +11,13 @@ Base: PR #1 head `2628568783634c20f7b730978931e704f732a03b`
 - No Render environment variables, production database, customer orders, payment records, or secrets were read or changed.
 - Do not run migrations against production until a fresh verified backup and isolated restore rehearsal are complete and the owner explicitly approves.
 
+## Latest verified cloud checks (2026-12-03)
+
+- Integration branch comparison: `main...integration/pr1-pr2-review-20261203` is **109 commits ahead, 0 behind** at the time of this check. The shared base is `b71055e064b6891efdf82145a07c11012aa17962`.
+- Node validation run [#137](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47030110353) passed on commit `a006f0ce00a71e588dcfeb28daf574372fb7c92f`. The job completed `npm ci`, `npm run check`, and `npm test` successfully using ephemeral PostgreSQL 16.
+- Android workflow run [#5](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47026888915) passed on earlier commit `1e33f8b21d9503c0d562ae2e5e527d2d8e01f6de`. It completed Flutter formatting/analyze and generated a debug APK artifact named `htet-kabar-android-debug-apk` (about 80.6 MB). This Android result is **not yet a verification of the latest Node commit**.
+- The Android artifact is available until 2027-03-03 through the workflow run's Artifacts section. It is a debug build, not a production/release-signed APK.
+
 ## Migration numbering conflict resolved in this branch
 
 PR #1 already contains migration versions `001` through `008`, including `003_payment_accounts.sql`.
@@ -29,15 +36,13 @@ The original PR #2 migration remains unchanged on its source branch. Do not appl
 4. Reconcile PostgreSQL TLS configuration with the actual Render certificate/connection requirements. PR #2 currently sets `rejectUnauthorized: false`; do not blindly carry that into the integrated server. Prefer certificate-chain verification with the provider's trusted CA where supported. If Render's documented connection mode requires encryption without verifiable CA, record the residual risk and explicit provider guidance rather than silently weakening TLS.
 5. Add mobile API integration tests using disposable local/CI PostgreSQL. Test refresh rotation, replay revocation, customer-owned order isolation, and manual payment submission.
 6. Add private receipt upload/retrieval to mobile only after selecting secure private storage and adding strict size, MIME/signature, ownership, and authorization checks. The current PR #2 API does not upload receipt files.
-7. Confirm the Android workflow actually produces an APK and analyze output. Its current workflow generates a temporary Android host project at build time; no committed native Android host project is present.
+7. The Android workflow currently generates a temporary Android host project at build time; no committed native Android host project is present. Confirm the generated APK's package/application identity and release-signing process before distribution.
 
 ## Verification required before merge
 
-- Rebase/update from current `main` and inspect conflicts.
-- Run `npm ci`, `npm run check`, and the full test suite.
+- Re-run both Node and Android workflows against the final integration head after mobile API integration.
 - Run PostgreSQL integration tests against a disposable database.
-- Run Flutter format/analyze and build the debug APK; retain the CI artifact.
-- Review dependency lockfile consistency.
+- Review dependency lockfile consistency and ensure Google auth dependencies are pinned/locked.
 - Confirm no secrets or production URLs/credentials are committed.
 - Review all changed routes for admin/customer authorization and ensure payment approval remains manual.
 - Run backup/restore rehearsal and production readiness review separately; no production mutation is authorized by this checkpoint.
