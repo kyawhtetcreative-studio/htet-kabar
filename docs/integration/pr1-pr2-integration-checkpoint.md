@@ -68,6 +68,19 @@ The original PR #2 migration remains unchanged on its source branch. Do not appl
 - Review all changed routes for admin/customer authorization and ensure payment approval remains manual.
 - Run backup/restore rehearsal and production readiness review separately; no production mutation is authorized by this checkpoint.
 
+
+## Current integration-branch server audit (2026-12-03)
+
+A direct read-only inspection of the current integration branch `server.js` and `lib/auth-claims.js` confirms these additional implementation gaps:
+
+- The existing web Google OAuth callback creates a stateless seven-day `hk_customer` JWT. It does not create a row in `customer_sessions`, rotate refresh tokens, or support server-side session revocation. The logout route clears the browser cookie but cannot revoke an already copied JWT. Do not present this as the PR #2 native refresh-session architecture.
+- The existing web OAuth flow verifies `email_verified === true` after fetching Google userinfo and checks OAuth state, but it does not implement the native Google ID-token audience-validation flow. Keep the two flows separate until the native verifier is integrated and tested.
+- The current public `POST /api/orders` route inserts guest orders without setting `orders.customer_id`. This is compatible with the nullable migration, but customer-owned mobile orders are not yet wired to authenticated customer identity.
+- The existing payment submission route is guest-accessible and binds the order lookup to order code plus phone; it does correctly leave submitted payments pending for admin review. A future mobile route must bind ownership to the authenticated customer and reuse the same payment validation/review invariants rather than weakening this existing flow.
+- The admin order-status and payment-review handlers in the current integration server use row locks, validated status transitions, and audit records. Preserve these exact protections when adding mobile functionality; do not replace them with PR #2's weaker admin routes.
+- Render's hosted database connector could not query the production database because the database currently blocks all external connections with an empty IP allowlist. No allowlist change was made. A production backup has not been created; the documented local PowerShell backup procedure remains the safe next step.
+
+
 ## Reference
 
 - PR #1: https://github.com/kyawhtetcreative-studio/htet-kabar/pull/1
