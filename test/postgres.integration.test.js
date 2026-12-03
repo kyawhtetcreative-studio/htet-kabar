@@ -219,11 +219,11 @@ test('PostgreSQL order and manual payment workflow', {
     await waitForHealth();
 
     const migrationRows = await pool.query('SELECT version, filename, checksum FROM schema_migrations ORDER BY version');
-    assert.deepEqual(migrationRows.rows.map(row => Number(row.version)), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.deepEqual(migrationRows.rows.map(row => Number(row.version)), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
     assert.ok(migrationRows.rows.every(row => /^[a-f0-9]{64}$/.test(row.checksum)));
     const migrationRerun = await runMigrations(pool);
     assert.deepEqual(migrationRerun.applied, []);
-    assert.equal(migrationRerun.skipped.length, 8);
+    assert.equal(migrationRerun.skipped.length, 9);
 
     const anonymous = await api('/api/admin/orders');
     assert.equal(anonymous.response.status, 401);
