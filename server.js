@@ -190,7 +190,8 @@ app.get('/auth/google/callback',customerAuthLimit,async(req,res)=>{
  }catch(e){res.redirect('/?login=failed');}
 });
 async function requireCustomer(req,res,next){
- const token=req.cookies.hk_customer;
+ const bearer=String(req.get('authorization')||'').match(/^Bearer\s+(.+)$/i);
+ const token=bearer?bearer[1]:req.cookies.hk_customer;
  if(!token)return res.status(401).json({error:'Customer login ဝင်ရန်လိုအပ်ပါသည်။'});
  try{
   const claims=jwt.verify(token,SECRET,{algorithms:['HS256']});
@@ -376,6 +377,74 @@ app.delete('/api/admin/payment-accounts/:id',requireAdmin,sameOrigin,async(req,r
 
 // Customer orders and manual payment review
 function validText(v,max){return typeof v==='string'&&v.trim().length>0&&v.trim().length<=max;}
+function customerWriteSecurity(req,res,next){
+ if(/^Bearer\s+\S+/i.test(String(req.get('authorization')||'')))return next();
+ return sameOrigin(req,res,next);
+}
+app.get('/api/customer/orders',requireCustomer,async(req,res)=>{
+ try{
+  const rows=(await pool.query('SELECT order_code,service_name,package_name,price,status,payment_status,created_at,updated_at FROM orders WHERE customer_id=$1 ORDER BY created_at DESC LIMIT 100',[req.customer.customerId])).rows;
+  res.setHeader('Cache-Control','private, no-store');
+  return res.json(rows);
+ }catch{return res.status(500).json({error:'Customer Order စာရင်း ရယူ၍မရပါ။'});}
+});
+app.post('/api/customer/orders',requireCustomer,customerWriteSecurity,rateLimit({windowMs:60*60*1000,limit:8,standardHeaders:true,legacyHeaders:false}),async(req,res)=>{
+ const b=req.body||{};
+ if(!validText(b.phone,40)||!validText(b.brief,3000)||!Number.isSafeInteger(Number(b.serviceId))||Number(b.serviceId)<1||!validText(b.packageName,160))return res.status(400).json({error:'ဖုန်း၊ Service၊ Package နှင့် လိုအပ်ချက်ကို မှန်ကန်စွာ ဖြည့်ပါ။'});
+ try{
+  const customer=(await pool.query('SELECT id,name,email FROM customers WHERE id=$1',[req.customer.customerId])).rows[0];
+  if(!customer)return res.status(401).json({error:'Customer account မတွေ့ပါ။'});
+  const service=(await pool.query('SELECT * FROM services WHERE id=$1 AND active=true',[Number(b.serviceId)])).rows[0];
+  if(!service)return res.status(400).json({error:'Service မတွေ့ပါ။'});
+  const packages=typeof service.packages==='string'?JSON.parse(service.packages):service.packages;
+  const selected=packages.find(item=>item.name===b.packageName);
+  if(!selected)return res.status(400).json({error:'Package မတွေ့ပါ။'});
+  const price=Number(selected.price);
+  if(!Number.isFinite(price)||price<0)return res.status(400).json({error:'Package ဈေးနှုန်း မမှန်ပါ။'});
+  const code=createOrderCode(),customerName=String(customer.name||customer.email||'Customer').trim().slice(0,120);
+  const row=(await pool.query('INSERT INTO orders(customer_id,order_code,customer_name,phone,contact,service_id,service_name,package_name,price,brief) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING order_code,created_at,status,payment_status,service_name,package_name,price',[customer.id,code,customerName,b.phone.trim(),String(b.contact||'').slice(0,150),service.id,service.name,selected.name,price,b.brief.trim()])).rows[0];
+  res.setHeader('Cache-Control','no-store');
+  return res.status(201).json({message:'Order တင်ပြီးပါပြီ။ Order Code ကို သိမ်းထားပါ။',...row});
+ }catch{return res.status(500).json({error:'Customer Order သိမ်းဆည်းမှု မအောင်မြင်ပါ။'});}
+});
+app.get('/api/customer/orders/:code',requireCustomer,async(req,res)=>{
+ const code=normalizeOrderCode(req.params.code);
+ if(!code)return res.status(400).json({error:'Order Code ပုံစံမမှန်ပါ။'});
+ try{
+  const row=(await pool.query('SELECT order_code,service_name,package_name,price,status,payment_status,created_at,updated_at FROM orders WHERE order_code=$1 AND customer_id=$2',[code,req.customer.customerId])).rows[0];
+  if(!row)return res.status(404).json({error:'Customer Order မတွေ့ပါ။'});
+  res.setHeader('Cache-Control','private, no-store');
+  return res.json(row);
+ }catch{return res.status(500).json({error:'Customer Order ရယူ၍မရပါ။'});}
+});
+app.post('/api/customer/orders/:code/payment',requireCustomer,customerWriteSecurity,rateLimit({windowMs:60*60*1000,limit:10,standardHeaders:true,legacyHeaders:false}),async(req,res)=>{
+ const validation=validatePaymentInput({...req.body,phone:'authenticated-customer'});
+ if(!validation.ok)return res.status(400).json({error:validation.error});
+ const b=validation.value,receiptValidation=validatePaymentReceipt(req.body?.receiptDataUrl);
+ if(!receiptValidation.ok)return res.status(400).json({error:receiptValidation.error});
+ const receipt=receiptValidation.value,code=normalizeOrderCode(req.params.code);
+ if(!code)return res.status(400).json({error:'Order Code ပုံစံမမှန်ပါ။'});
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const order=(await client.query('SELECT * FROM orders WHERE order_code=$1 AND customer_id=$2 FOR UPDATE',[code,req.customer.customerId])).rows[0];
+  if(!order){await client.query('ROLLBACK');return res.status(404).json({error:'Customer Order မတွေ့ပါ။'});}
+  const activeAccount=(await client.query('SELECT id FROM payment_accounts WHERE method=$1 AND active=true LIMIT 1',[b.method])).rows[0];
+  if(!activeAccount){await client.query('ROLLBACK');return res.status(400).json({error:'ရွေးချယ်ထားသော Payment Method အတွက် အသုံးပြုနိုင်သည့် အကောင့် မရှိသေးပါ။'});}
+  if(order.payment_status==='paid'){await client.query('ROLLBACK');return res.status(409).json({error:'Payment အတည်ပြုပြီးဖြစ်ပါသည်။'});}
+  const pending=(await client.query("SELECT id FROM payments WHERE order_id=$1 AND status='pending' LIMIT 1",[order.id])).rows[0];
+  if(pending){await client.query('ROLLBACK');return res.status(409).json({error:'Payment တင်ပြပြီး Admin စစ်ဆေးနေဆဲဖြစ်ပါသည်။'});}
+  await client.query('INSERT INTO payments(order_id,method,reference,amount,paid_date,paid_time,reference_last6,receipt_mime_type,receipt_data,receipt_size) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[order.id,b.method,b.reference,order.price,b.paidDate,b.paidTime,b.referenceLast6,receipt?.mimeType||null,receipt?.data||null,receipt?.size||null]);
+  await client.query("UPDATE orders SET payment_status='submitted',updated_at=now() WHERE id=$1",[order.id]);
+  await client.query('COMMIT');
+  res.setHeader('Cache-Control','no-store');
+  return res.status(201).json({message:'Payment တင်ပြပြီးပါပြီ။ Admin ကိုယ်တိုင် စစ်ဆေးပြီး အတည်ပြုပါမည်။'});
+ }catch{
+  try{await client.query('ROLLBACK');}catch{}
+  return res.status(500).json({error:'Payment တင်ပြမှု မအောင်မြင်ပါ။'});
+ }finally{client.release();}
+});
+
 app.post('/api/orders',rateLimit({windowMs:60*60*1000,limit:8,standardHeaders:true,legacyHeaders:false}),sameOrigin,async(req,res)=>{
  const b=req.body||{};if(!validText(b.customerName,120)||!validText(b.phone,40)||!validText(b.serviceName,160)||!validText(b.packageName,160)||!validText(b.brief,3000))return res.status(400).json({error:'အမည်၊ ဖုန်း၊ ဝန်ဆောင်မှု၊ package နှင့် လိုအပ်ချက်ကို ဖြည့်ပါ။'});
  try{
