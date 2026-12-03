@@ -19,6 +19,7 @@ const {validatePaymentReceipt}=require('./lib/payment-receipt');
 const {validateOrderStatusTransition}=require('./lib/order-status');
 const {createOrderCode,normalizeOrderCode}=require('./lib/order-code');
 const {runMigrations}=require('./lib/migrations');
+const {ACCESS_TOKEN_SECONDS,REFRESH_TOKEN_SECONDS,createRefreshToken,hashRefreshToken,createSessionId}=require('./lib/customer-sessions');
 
 const app=express();
 app.set('trust proxy',resolveTrustProxyHops(process.env));
@@ -156,6 +157,7 @@ function sendAdminMutationError(res,error,fallback,conflictMessage){
 
 // Customer Google OAuth (credentials are supplied only through deployment environment variables)
 const customerAuthLimit=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false});
+const customerRefreshLimit=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false});
 function cookieOpts(maxAge){return `HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${process.env.NODE_ENV==='production'?'; Secure':''}`;}
 app.get('/auth/google/start',customerAuthLimit,(req,res)=>{
  if(!process.env.GOOGLE_CLIENT_ID||!process.env.GOOGLE_CLIENT_SECRET||!process.env.GOOGLE_REDIRECT_URI)return res.status(503).send('Google Login ကို Admin က OAuth Credentials ထည့်ပြီးမှ ဖွင့်နိုင်ပါမည်။');
@@ -177,23 +179,73 @@ app.get('/auth/google/callback',customerAuthLimit,async(req,res)=>{
   const profile=await userResponse.json();
   if(!profile.sub||!profile.email||profile.email_verified!==true)return res.redirect('/?login=failed');
   const customer=(await pool.query('INSERT INTO customers(provider,provider_id,email,name,avatar_url) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,provider_id) DO UPDATE SET email=EXCLUDED.email,name=EXCLUDED.name,avatar_url=EXCLUDED.avatar_url,last_login_at=now() RETURNING id,provider,email,name,avatar_url',[ 'google',String(profile.sub),String(profile.email).toLowerCase(),String(profile.name||''),String(profile.picture||'')])).rows[0];
-  const token=jwt.sign({customerId:customer.id,provider:customer.provider,email:customer.email},SECRET,{expiresIn:'7d'});
-  cookieHeaders.push(`hk_customer=${encodeURIComponent(token)}; ${cookieOpts(604800)}`);res.setHeader('Set-Cookie',cookieHeaders);
+  const sessionId=createSessionId(),refreshToken=createRefreshToken();
+  const expiresAt=new Date(Date.now()+REFRESH_TOKEN_SECONDS*1000);
+  await pool.query('INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,$4)',[sessionId,customer.id,hashRefreshToken(refreshToken),expiresAt]);
+  const token=jwt.sign({customerId:customer.id,provider:customer.provider,email:customer.email,sessionId},SECRET,{expiresIn:ACCESS_TOKEN_SECONDS});
+  cookieHeaders.push(`hk_customer=${encodeURIComponent(token)}; ${cookieOpts(ACCESS_TOKEN_SECONDS)}`);
+  cookieHeaders.push(`hk_customer_refresh=${encodeURIComponent(refreshToken)}; ${cookieOpts(REFRESH_TOKEN_SECONDS)}`);
+  res.setHeader('Set-Cookie',cookieHeaders);
   res.redirect('/?login=success');
  }catch(e){res.redirect('/?login=failed');}
 });
-function requireCustomer(req,res,next){
+async function requireCustomer(req,res,next){
  const token=req.cookies.hk_customer;
  if(!token)return res.status(401).json({error:'Customer login ဝင်ရန်လိုအပ်ပါသည်။'});
  try{
   const claims=jwt.verify(token,SECRET,{algorithms:['HS256']});
-  if(!isCustomerSessionClaims(claims))return res.status(401).json({error:'Customer session မမှန်ပါ။'});
+  if(!isCustomerSessionClaims(claims)||typeof claims.sessionId!=='string')return res.status(401).json({error:'Customer session မမှန်ပါ။'});
+  const session=(await pool.query('SELECT id FROM customer_sessions WHERE id=$1 AND customer_id=$2 AND revoked_at IS NULL AND expires_at>now()',[claims.sessionId,claims.customerId])).rows[0];
+  if(!session)return res.status(401).json({error:'Customer session ပိတ်သိမ်းပြီး သို့မဟုတ် သက်တမ်းကုန်ပါပြီ။'});
   req.customer=claims;
-  next();
- }catch{return res.status(401).json({error:'Customer session သက်တမ်းကုန်ပါပြီ။'});}
+  return next();
+ }catch(error){
+  if(error&&error.name==='JsonWebTokenError'||error&&error.name==='TokenExpiredError')return res.status(401).json({error:'Customer session သက်တမ်းကုန်ပါပြီ။'});
+  return res.status(503).json({error:'Customer session ကို စစ်ဆေး၍မရပါ။'});
+ }
 }
+app.post('/api/customer/refresh',sameOrigin,customerRefreshLimit,async(req,res)=>{
+ const token=req.cookies.hk_customer_refresh;
+ if(!token)return res.status(401).json({error:'Refresh session မရှိပါ။'});
+ let tokenHash;
+ try{tokenHash=hashRefreshToken(token);}catch{return res.status(401).json({error:'Refresh session မမှန်ပါ။'});}
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  const current=(await client.query('SELECT id,customer_id,expires_at,revoked_at FROM customer_sessions WHERE refresh_token_hash=$1 FOR UPDATE',[tokenHash])).rows[0];
+  if(!current){await client.query('ROLLBACK');return res.status(401).json({error:'Refresh session မတွေ့ပါ။'});}
+  if(current.revoked_at||new Date(current.expires_at)<=new Date()){
+   await client.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE customer_id=$1 AND revoked_at IS NULL',[current.customer_id]);
+   await client.query('COMMIT');
+   res.setHeader('Set-Cookie',[`hk_customer=; ${cookieOpts(0)}`,`hk_customer_refresh=; ${cookieOpts(0)}`]);
+   return res.status(401).json({error:'Refresh token ပြန်လည်အသုံးပြုမှု သို့မဟုတ် သက်တမ်းကုန်မှု တွေ့ရှိပါသည်။ ပြန်လည် Login ဝင်ပါ။'});
+  }
+  const nextId=createSessionId(),nextToken=createRefreshToken(),expiresAt=new Date(Date.now()+REFRESH_TOKEN_SECONDS*1000);
+  await client.query('INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,$4)',[nextId,current.customer_id,hashRefreshToken(nextToken),expiresAt]);
+  await client.query('UPDATE customer_sessions SET revoked_at=now(),replaced_by=$1 WHERE id=$2',[nextId,current.id]);
+  const customer=(await client.query('SELECT id,provider,email FROM customers WHERE id=$1',[current.customer_id])).rows[0];
+  if(!customer)throw new Error('Customer account not found');
+  await client.query('COMMIT');
+  const access=jwt.sign({customerId:customer.id,provider:customer.provider,email:customer.email,sessionId:nextId},SECRET,{expiresIn:ACCESS_TOKEN_SECONDS});
+  res.setHeader('Set-Cookie',[`hk_customer=${encodeURIComponent(access)}; ${cookieOpts(ACCESS_TOKEN_SECONDS)}`,`hk_customer_refresh=${encodeURIComponent(nextToken)}; ${cookieOpts(REFRESH_TOKEN_SECONDS)}`]);
+  res.setHeader('Cache-Control','no-store');
+  return res.json({ok:true});
+ }catch(error){
+  try{await client.query('ROLLBACK');}catch{}
+  return res.status(500).json({error:'Customer session အသစ်ပြုလုပ်၍မရပါ။'});
+ }finally{client.release();}
+});
 app.get('/api/customer/me',requireCustomer,async(req,res)=>{try{const c=(await pool.query('SELECT id,provider,email,name,avatar_url FROM customers WHERE id=$1',[req.customer.customerId])).rows[0];if(!c)return res.status(401).json({error:'Customer account မတွေ့ပါ။'});res.setHeader('Cache-Control','no-store');res.json(c);}catch{res.status(500).json({error:'Customer account ရယူမရပါ။'});}});
-app.post('/api/customer/logout',sameOrigin,(req,res)=>{res.setHeader('Set-Cookie',`hk_customer=; ${cookieOpts(0)}`);res.setHeader('Cache-Control','no-store');res.json({ok:true});});
+app.post('/api/customer/logout',sameOrigin,async(req,res)=>{
+ const access=req.cookies.hk_customer,refresh=req.cookies.hk_customer_refresh;
+ let sessionId=null,refreshHash=null;
+ try{if(access){const claims=jwt.verify(access,SECRET,{algorithms:['HS256']});if(isCustomerSessionClaims(claims)&&typeof claims.sessionId==='string')sessionId=claims.sessionId;}}catch{}
+ try{if(refresh)refreshHash=hashRefreshToken(refresh);}catch{}
+ try{if(sessionId||refreshHash)await pool.query('UPDATE customer_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE ($1::uuid IS NOT NULL AND id=$1::uuid) OR ($2::text IS NOT NULL AND refresh_token_hash=$2)',[sessionId,refreshHash]);}catch{return res.status(500).json({error:'Logout session ပိတ်သိမ်း၍မရပါ။'});}
+ res.setHeader('Set-Cookie',[`hk_customer=; ${cookieOpts(0)}`,`hk_customer_refresh=; ${cookieOpts(0)}`]);
+ res.setHeader('Cache-Control','no-store');
+ return res.json({ok:true});
+});
 
 app.get('/api/health',async(req,res)=>{const health=await checkDatabase(pool);res.status(health.status).json(health.body);});
 app.get('/api/services',async(req,res)=>{try{const result=await pool.query('SELECT * FROM services WHERE active=true ORDER BY id');res.json(result.rows.map(publicService));}catch(e){res.status(500).json({error:'Service စာရင်းရယူ၍မရပါ။'});}});
