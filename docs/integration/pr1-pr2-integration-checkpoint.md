@@ -13,10 +13,18 @@ Base: PR #1 head `2628568783634c20f7b730978931e704f732a03b`
 
 ## Latest verified cloud checks (2026-12-03)
 
-- Integration branch comparison: `main...integration/pr1-pr2-review-20261203` is **109 commits ahead, 0 behind** at the time of this check. The shared base is `b71055e064b6891efdf82145a07c11012aa17962`.
+- Integration branch comparison: `main...integration/pr1-pr2-review-20261203` is **112 commits ahead, 0 behind** at the time of this check. The shared base is `b71055e064b6891efdf82145a07c11012aa17962`.
 - Node validation run [#137](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47030110353) passed on commit `a006f0ce00a71e588dcfeb28daf574372fb7c92f`. The job completed `npm ci`, `npm run check`, and `npm test` successfully using ephemeral PostgreSQL 16.
 - Android workflow run [#5](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47026888915) passed on earlier commit `1e33f8b21d9503c0d562ae2e5e527d2d8e01f6de`. It completed Flutter formatting/analyze and generated a debug APK artifact named `htet-kabar-android-debug-apk` (about 80.6 MB). This Android result is **not yet a verification of the latest Node commit**.
 - The Android artifact is available until 2027-03-03 through the workflow run's Artifacts section. It is a debug build, not a production/release-signed APK.
+
+- Node validation run [#140](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47031558835) passed on commit `0b24e766c2414d8f0b3d3337a542e72325c1c9db`, including `npm ci`, `npm run check`, and `npm test` with ephemeral PostgreSQL.
+
+## Additional review findings (2026-12-03)
+
+- The current integration `server.js` already contains a `databaseSslOptions()` helper that sets `rejectUnauthorized: false` for Render, Supabase, and Neon connection URLs. This disables server-certificate verification. It must not be treated as a PR #2-only issue, and it must not be silently changed until the actual Render PostgreSQL TLS/CA requirements are confirmed. Before production connection, prefer verified CA-based TLS; otherwise document the provider's exact supported mode and residual risk.
+- The integration branch currently contains the mobile Flutter client, API contract documentation, and additive migration 009, but it does **not** yet contain the PR #2 `/api/v1` server implementation. `package.json` also does not yet include the Google native ID-token verification dependency. Therefore the native app is not yet connected to a working integrated mobile API.
+- The web Google OAuth flow is separate and must remain so. Do not claim native Google login works until server-side ID-token audience and verified-email checks, session rotation/replay handling, customer ownership checks, and disposable-PostgreSQL integration tests are implemented.
 
 ## Migration numbering conflict resolved in this branch
 
