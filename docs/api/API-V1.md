@@ -1,6 +1,7 @@
 # HTET KABAR API v1 — Implementation Notes
 
 - Status: Contract/design only on the integration branch; server routes are not integrated or deployed
+- Mobile build: Flutter analyze and Android debug APK CI succeeded on 2026-12-03
 - Base path: `/api/v1`
 - Transport: HTTPS in deployed environments
 - Canonical data store: existing HTET KABAR PostgreSQL database
@@ -55,7 +56,7 @@ Before enabling authenticated mobile orders, review and apply `database/migratio
 - Payment receipt file upload. The current API accepts transaction details only. Receipt storage needs an approved private object-storage target, file-signature/size validation and owner-checked retrieval.
 - Cursor pagination (current order list is bounded by a maximum limit).
 - Mobile API server routes are not yet integrated into the hardened PR #1 server.
-- Native Flutter UI source has been copied for review; CI build/analyze is still pending.
+- Flutter app source builds successfully in CI, but the current branch does not yet contain a complete mobile UI or live backend integration.
 - End-to-end API integration tests against a disposable PostgreSQL database.
 
 ## Security and compatibility
