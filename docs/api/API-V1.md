@@ -65,5 +65,5 @@ Before enabling authenticated mobile orders, review and apply `database/migratio
 - Admin endpoints are not exposed in the customer API.
 - Private API responses use `Cache-Control: no-store`.
 - Login and write routes are rate-limited.
-- No database migration is run automatically by application startup.
+- The existing application startup migration runner applies pending migrations before the HTTP listener starts; production migration changes still require a verified backup, reviewed migration files and an approved maintenance window.
 - Never expose secrets, refresh tokens, admin tokens, or public receipt URLs in logs or app bundles.
