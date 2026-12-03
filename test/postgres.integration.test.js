@@ -255,15 +255,40 @@ test('PostgreSQL order and manual payment workflow', {
       'INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,now()+interval \'30 days\')',
       [customerSessionId, customerId, hashRefreshToken(customerRefreshToken)]
     );
-    const customerToken = jwt.sign(
+    let customerToken = jwt.sign(
       { customerId, provider: 'google', email: customerEmail, sessionId: customerSessionId },
       jwtSecret,
       { expiresIn: '15m' }
     );
-    const customerCookie = 'hk_customer=' + encodeURIComponent(customerToken) + '; hk_customer_refresh=' + encodeURIComponent(customerRefreshToken);
+    let customerCookie = 'hk_customer=' + encodeURIComponent(customerToken) + '; hk_customer_refresh=' + encodeURIComponent(customerRefreshToken);
     const customerMe = await api('/api/customer/me', { cookie: customerCookie });
     assert.equal(customerMe.response.status, 200, customerMe.raw);
     assert.equal(customerMe.data.id, customerId);
+
+    const refreshResponse = await api('/api/customer/refresh', {
+      method: 'POST',
+      cookie: 'hk_customer_refresh=' + encodeURIComponent(customerRefreshToken)
+    });
+    assert.equal(refreshResponse.response.status, 200, refreshResponse.raw);
+    const refreshSetCookies = typeof refreshResponse.response.headers.getSetCookie === 'function'
+      ? refreshResponse.response.headers.getSetCookie()
+      : [refreshResponse.response.headers.get('set-cookie') || ''];
+    const refreshCookieHeader = refreshSetCookies.join(', ');
+    const refreshedAccessMatch = refreshCookieHeader.match(/(?:^|,\\s*)hk_customer=([^;,\\s]+)/);
+    const refreshedRefreshMatch = refreshCookieHeader.match(/(?:^|,\\s*)hk_customer_refresh=([^;,\\s]+)/);
+    assert.ok(refreshedAccessMatch, 'Refresh response should set a new access cookie.');
+    assert.ok(refreshedRefreshMatch, 'Refresh response should rotate the refresh cookie.');
+    const previousSession = await pool.query('SELECT revoked_at,replaced_by FROM customer_sessions WHERE id=$1', [customerSessionId]);
+    assert.ok(previousSession.rows[0].revoked_at);
+    customerToken = decodeURIComponent(refreshedAccessMatch[1]);
+    const refreshedClaims = jwt.verify(customerToken, jwtSecret, { algorithms: ['HS256'] });
+    assert.equal(previousSession.rows[0].replaced_by, refreshedClaims.sessionId);
+    const rotatedRefreshToken = decodeURIComponent(refreshedRefreshMatch[1]);
+    assert.notEqual(rotatedRefreshToken, customerRefreshToken);
+    customerCookie = 'hk_customer=' + encodeURIComponent(customerToken) + '; hk_customer_refresh=' + encodeURIComponent(rotatedRefreshToken);
+    const rotatedSession = await pool.query('SELECT refresh_token_hash,revoked_at FROM customer_sessions WHERE id=$1', [refreshedClaims.sessionId]);
+    assert.equal(rotatedSession.rows[0].refresh_token_hash, hashRefreshToken(rotatedRefreshToken));
+    assert.equal(rotatedSession.rows[0].revoked_at, null);
 
     const customerAsAdmin = await api('/api/admin/me', {
       cookie: 'hk_admin=' + encodeURIComponent(customerToken)
@@ -499,6 +524,13 @@ test('PostgreSQL order and manual payment workflow', {
     });
     assert.equal(customerManualReview.response.status, 200, customerManualReview.raw);
     assert.equal(customerManualReview.data.status, 'rejected');
+
+    const replayedRefresh = await api('/api/customer/refresh', {
+      method: 'POST',
+      cookie: 'hk_customer_refresh=' + encodeURIComponent(customerRefreshToken)
+    });
+    assert.equal(replayedRefresh.response.status, 401);
+    assert.equal((await api('/api/customer/me', { cookie: customerCookie })).response.status, 401);
 
     const order = await api('/api/orders', {
       method: 'POST',
