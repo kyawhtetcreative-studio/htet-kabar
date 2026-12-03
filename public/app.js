@@ -38,7 +38,8 @@ async function loadCustomerAccount(){
  const auth=$('customerAuth'),profile=$('customerProfile'),msg=$('customerAuthMessage');
  if(!auth||!profile)return;
  try{const c=await api('/api/customer/me');customerLogged=true;auth.classList.add('hidden');profile.classList.remove('hidden');
- profile.innerHTML='<div class="customer-profile">'+(c.avatar_url?'<img class="customer-avatar" src="'+esc(c.avatar_url)+'" alt="">':'')+'<div><b>'+esc(c.name||'Customer')+'</b><small>'+esc(c.email||'')+' · Google</small></div><button type="button" class="admin-toggle" id="customerLogout">Logout</button></div>';
+ profile.innerHTML='<div class="customer-profile">'+(c.avatar_url?'<img class="customer-avatar" src="'+esc(c.avatar_url)+'" alt="">':'')+'<div><b>'+esc(c.name||'Customer')+'</b><small>'+esc(c.email||'')+' · Google</small></div><button type="button" class="admin-toggle" id="customerLogout">Logout</button></div><section class="customer-orders"><h4>ကျွန်ုပ်၏ Orders</h4><div id="customerOrderList">ရယူနေပါသည်...</div></section>';
+ try{const orders=await api('/api/customer/orders');const target=$('customerOrderList');if(target)target.innerHTML=orders.length?orders.map(o=>'<article class="package-line"><span><b>'+esc(o.order_code)+'</b><small>'+esc(o.service_name)+' · '+esc(o.package_name)+' · '+esc(o.status)+' / '+esc(o.payment_status)+'</small></span><b>'+money(o.price)+'</b></article>').join(''):'Order မရှိသေးပါ။';}catch{const target=$('customerOrderList');if(target)target.textContent='Order စာရင်း ရယူ၍မရပါ။';}
  $('customerLogout').onclick=async()=>{try{await api('/api/customer/logout',{method:'POST'});}finally{loadCustomerAccount();}};
  }catch{customerLogged=false;auth.classList.remove('hidden');profile.classList.add('hidden');}
  if(location.search.includes('login=success'))msg.textContent='Google Login အောင်မြင်ပါသည်။';
