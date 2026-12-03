@@ -26,6 +26,16 @@ Base: PR #1 head `2628568783634c20f7b730978931e704f732a03b`
 - The integration branch currently contains the mobile Flutter client, API contract documentation, and additive migration 009, but it does **not** yet contain the PR #2 `/api/v1` server implementation. `package.json` also does not yet include the Google native ID-token verification dependency. Therefore the native app is not yet connected to a working integrated mobile API.
 - The web Google OAuth flow is separate and must remain so. Do not claim native Google login works until server-side ID-token audience and verified-email checks, session rotation/replay handling, customer ownership checks, and disposable-PostgreSQL integration tests are implemented.
 
+## PR #2 server-route audit (2026-12-03)
+
+A read-only review of PR #2's original `server.js` found additional reasons not to copy its admin routes wholesale:
+
+- Its admin order-status PATCH accepts a list of status strings and writes the new status directly; it does not use PR #1's `validateOrderStatusTransition` rules or write the hardened admin audit log.
+- Its admin payment-review PATCH updates payment and order payment status in a transaction, but does not write PR #1's admin audit record or reuse the hardened payment-review gate.
+- These PR #2 admin handlers must not replace the PR #1 handlers. The mobile customer API should be integrated as customer-only routes and call the same validated service/payment/order domain operations where appropriate.
+- The mobile payment-submission endpoint is customer-scoped and leaves the payment pending for human review, but receipt upload is absent. It must not be described as a complete payment flow until private receipt storage and authenticated upload/retrieval are implemented.
+- The PR #2 code references the Google ID-token verifier and crypto helpers; its dependency/lockfile changes must be reviewed and carried over only with a consistent lockfile.
+
 ## Migration numbering conflict resolved in this branch
 
 PR #1 already contains migration versions `001` through `008`, including `003_payment_accounts.sql`.
