@@ -146,6 +146,7 @@ test('PostgreSQL order and manual payment workflow', {
   let auditAccountId = null;
   let adminId = null;
   let customerId = null;
+  let otherCustomerId = null;
   let originalSiteSettings = null;
   const siteSettingKeys = ['brand_name', 'logo_url', 'announcement', 'post_title', 'post_body', 'post_image_url'];
   let cookie = null;
@@ -503,6 +504,28 @@ test('PostgreSQL order and manual payment workflow', {
     assert.equal(bearerOrderList.response.status, 200, bearerOrderList.raw);
     assert.ok(bearerOrderList.data.some(item => item.order_code === customerOwnedOrder.data.order_code));
 
+    const otherEmail = 'other-customer-' + suffix + '@example.invalid';
+    const otherCustomer = await pool.query(
+      'INSERT INTO customers(provider,provider_id,email,name) VALUES($1,$2,$3,$4) RETURNING id',
+      ['google', 'other-' + suffix, otherEmail, 'Other CI Customer']
+    );
+    otherCustomerId = otherCustomer.rows[0].id;
+    const otherSessionId = createSessionId();
+    await pool.query(
+      'INSERT INTO customer_sessions(id,customer_id,refresh_token_hash,expires_at) VALUES($1,$2,$3,now()+interval \'30 days\')',
+      [otherSessionId, otherCustomerId, hashRefreshToken(createRefreshToken())]
+    );
+    const otherToken = jwt.sign(
+      { customerId: otherCustomerId, provider: 'google', email: otherEmail, sessionId: otherSessionId },
+      jwtSecret,
+      { expiresIn: '15m' }
+    );
+    const otherCookie = 'hk_customer=' + encodeURIComponent(otherToken);
+    assert.equal((await api('/api/customer/orders/' + customerOwnedOrder.data.order_code, { cookie: otherCookie })).response.status, 404);
+    const otherOrderList = await api('/api/customer/orders', { cookie: otherCookie });
+    assert.equal(otherOrderList.response.status, 200);
+    assert.equal(otherOrderList.data.length, 0);
+
     const customerPayment = await api('/api/customer/orders/' + customerOwnedOrder.data.order_code + '/payment', {
       method: 'POST',
       cookie: customerCookie,
@@ -757,6 +780,7 @@ test('PostgreSQL order and manual payment workflow', {
         for (const setting of originalSiteSettings) await pool.query('INSERT INTO site_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value,updated_at=now()', [setting.key, setting.value]);
       }
       if (orderCodes.length) await pool.query('DELETE FROM orders WHERE order_code = ANY($1::text[])', [orderCodes]);
+      if (otherCustomerId) await pool.query('DELETE FROM customers WHERE id = $1', [otherCustomerId]);
       if (customerId) await pool.query('DELETE FROM customers WHERE id = $1', [customerId]);
       if (serviceId) await pool.query('DELETE FROM services WHERE id = $1', [serviceId]);
       if (createdAccountId) await pool.query('DELETE FROM payment_accounts WHERE id = $1', [createdAccountId]);
