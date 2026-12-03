@@ -17,8 +17,8 @@ test('mobile customer migration is additive and preserves guest orders', () => {
 });
 
 test('documented mobile API contract scopes orders to authenticated customers', () => {
-  assert.match(apiDoc, /POST \| \/orders \| Create an order owned by the authenticated customer/);
-  assert.match(apiDoc, /GET \| \/orders\/\{orderCode\} \| Read only an order owned by that customer/);
+  assert.match(apiDoc, /POST \| `?\/orders`? \| Create an order owned by the authenticated customer/);
+  assert.match(apiDoc, /GET \| `?\/orders\/\{orderCode\}`? \| Read only an order owned by that customer/);
   assert.match(apiDoc, /customer ID/);
 });
 
