@@ -346,11 +346,14 @@ app.post('/api/customer/logout',sameOrigin,async(req,res)=>{
 
 
 // Versioned mobile routes reuse the hardened customer handlers below.
-app.use('/api/v1',apiLimit,(req,res,next)=>{
+app.use('/api/v1',apiLimit);
+app.use((req,res,next)=>{
  const [pathname,query]=req.url.split('?',2);
- const normalizedPath=pathname.endsWith('/payment-submissions')
-  ? pathname.slice(0,-'/payment-submissions'.length)+'/payment'
-  : pathname;
+ if(!pathname.startsWith('/api/v1/'))return next();
+ const mobilePath=pathname.slice('/api/v1'.length);
+ const normalizedPath=mobilePath.endsWith('/payment-submissions')
+  ? mobilePath.slice(0,-'/payment-submissions'.length)+'/payment'
+  : mobilePath;
  req.url='/api'+normalizedPath+(query===undefined?'':'?'+query);
  return next();
 });
