@@ -125,3 +125,10 @@ Added customer-scoped endpoints:
 Cookie-authenticated writes retain same-origin protection. Bearer-authenticated writes do not rely on browser cookies and therefore bypass the cookie CSRF origin check only after the customer authentication middleware has validated the bearer token. These routes do not expose admin functions.
 
 Static contract tests now assert bearer/session checks, customer ownership filters, database-derived package pricing, and the pending-only manual payment gate. They do not replace live PostgreSQL integration tests. The native Google ID-token exchange, native mobile token acquisition, `/api/v1` routes, receipt-storage review for mobile, and browser/mobile E2E remain outstanding.
+### Customer account UI and PostgreSQL integration coverage
+
+The public web customer account now routes signed-in order creation and payment submission through the customer-owned endpoints and displays the authenticated customer's order history. Guest order submission and guest phone-based tracking remain available as before.
+
+The dedicated PostgreSQL integration test has been updated to seed a real customer session row, verify refresh-token rotation and session replacement, verify revoked-refresh-token replay revokes active sessions, create and list a customer-owned order, submit a customer-owned payment that remains pending, and verify a second customer cannot read the first customer's order. These checks run only when the CI job enables its dedicated isolated `htet_kabar_test` database; the ordinary Node test suite includes static contract checks but does not prove production database behavior.
+
+Current head verification is running in GitHub Actions; do not treat the code as validated until the latest Node validation run completes successfully.
