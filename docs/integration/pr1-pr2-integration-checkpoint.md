@@ -20,6 +20,9 @@ Base: PR #1 head `2628568783634c20f7b730978931e704f732a03b`
 
 - Node validation run [#140](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47031558835) passed on commit `0b24e766c2414d8f0b3d3337a542e72325c1c9db`, including `npm ci`, `npm run check`, and `npm test` with ephemeral PostgreSQL.
 
+- Node validation run [#146](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47032300996) and pull-request validation run [#147](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47032309170) both passed on the database backup runbook commit `8cda61b59f8864377d0984cfb8c21bb0479dbc38`, including dependency installation, syntax checks, and the test suite with ephemeral PostgreSQL.
+- A production database expiry/backup/restore procedure is documented in [docs/operations/database-expiry-backup-runbook.md](../operations/database-expiry-backup-runbook.md). It is a runbook only: no production backup, restore, migration, or environment change has been executed.
+
 ## Additional review findings (2026-12-03)
 
 - The current integration `server.js` already contains a `databaseSslOptions()` helper that sets `rejectUnauthorized: false` for Render, Supabase, and Neon connection URLs. This disables server-certificate verification. It must not be treated as a PR #2-only issue, and it must not be silently changed until the actual Render PostgreSQL TLS/CA requirements are confirmed. Before production connection, prefer verified CA-based TLS; otherwise document the provider's exact supported mode and residual risk.
