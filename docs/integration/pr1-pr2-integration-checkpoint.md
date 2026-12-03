@@ -87,3 +87,16 @@ A direct read-only inspection of the current integration branch `server.js` and 
 - PR #2: https://github.com/kyawhtetcreative-studio/htet-kabar/pull/2
 - node-postgres TLS guide: https://node-postgres.com/features/ssl
 - PostgreSQL TLS identity verification: https://www.postgresql.org/docs/current/libpq-ssl.html
+
+
+## Security follow-up (2026-12-03)
+
+The integration branch now applies a shared API rate limit to `/api` and a stricter additional limit to `/api/admin`. Existing stricter limits for admin login, order creation, payment submission, Google OAuth, and order tracking remain in place. This addresses the broad CodeQL missing-rate-limit pattern without weakening endpoint-specific throttles.
+
+The server and migration script now parse `DATABASE_URL` with the URL parser and match exact managed-host DNS suffixes (`supabase.co`, `neon.tech`, `render.com`) instead of searching arbitrary URL substrings. This addresses the incomplete URL substring-matching finding.
+
+Residual TLS risk remains: the current managed-host connection mode still sets `rejectUnauthorized: false`. This encrypts traffic but does not verify the database server certificate identity. Before production use, confirm the provider's supported CA/verification configuration and replace this with verified TLS where possible. Do not describe TLS identity verification as complete.
+
+The Node validation workflow passed on commit `8d0ceae32b7d5b9c35d07b4252452825a20b76d1`. CodeQL must be re-run/reviewed against the latest PR head to confirm the findings have cleared; no alert is considered resolved solely because code changed.
+
+Production blockers remain unchanged: no production database backup/restore rehearsal has been performed; Render production environment secrets are not configured; customer mobile routes/session revocation/ownership-bound order and payment APIs are not integrated; private receipt storage and end-to-end browser/mobile verification remain outstanding. PR #3 remains open and must not be merged or deployed until these are completed.
