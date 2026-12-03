@@ -1,6 +1,6 @@
 # ADR-001: Hybrid Web and Flutter Architecture
 
-- Status: Accepted; A1 API implemented on feature branch
+- Status: Proposed architecture; implementation and security review pending on integration branch
 - Date: 2026-12-01
 - Scope: HTET KABAR customer web platform and Android client
 
