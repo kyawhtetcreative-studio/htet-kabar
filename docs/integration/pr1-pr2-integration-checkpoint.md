@@ -100,3 +100,14 @@ Residual TLS risk remains: the current managed-host connection mode still sets `
 The Node validation workflow passed on commit `8d0ceae32b7d5b9c35d07b4252452825a20b76d1`. CodeQL must be re-run/reviewed against the latest PR head to confirm the findings have cleared; no alert is considered resolved solely because code changed.
 
 Production blockers remain unchanged: no production database backup/restore rehearsal has been performed; Render production environment secrets are not configured; customer mobile routes/session revocation/ownership-bound order and payment APIs are not integrated; private receipt storage and end-to-end browser/mobile verification remain outstanding. PR #3 remains open and must not be merged or deployed until these are completed.
+
+
+## Customer browser session hardening (2026-12-03)
+
+The existing web Google OAuth callback now creates a row in `customer_sessions` and issues a 15-minute access cookie plus a 30-day opaque refresh cookie. Only the SHA-256 refresh-token hash is stored in PostgreSQL. The customer authentication middleware checks the session row on every authenticated request, so revocation takes effect server-side rather than relying only on JWT expiry.
+
+The browser refresh endpoint rotates the refresh token transactionally, revokes the previous session row, and links it to the replacement row. Reuse of a previously revoked refresh token revokes all currently active sessions for that customer. An expired refresh token revokes only its own session. Logout revokes the current session using the access or refresh cookie and clears both cookies. The browser API helper attempts one refresh and retries the original customer request once after an access-token 401.
+
+Pure helper tests cover opaque refresh-token format, SHA-256 hashing, malformed input rejection, UUID session IDs and configured token lifetimes. The database migration is additive and the existing startup migration runner applies migrations before the web server begins listening.
+
+Limitations still outstanding: the mobile `/api/v1` routes and native Google ID-token verifier are not integrated; mobile bearer-token authentication is not yet supported by the server; mobile customer-owned order creation/listing/payment submission is not implemented; receipt upload remains unimplemented. No live database migration, OAuth sign-in, session rotation, or browser end-to-end test has been performed because production DB credentials are not configured and no disposable runtime DB was available in this work session.
