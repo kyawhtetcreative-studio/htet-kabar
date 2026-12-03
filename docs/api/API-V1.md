@@ -1,6 +1,6 @@
 # HTET KABAR API v1 — Implementation Notes
 
-- Status: Contract/design only on the integration branch; server routes are not integrated or deployed
+- Status: Native mobile `/api/v1` contract/design only; browser Google OAuth now uses revocable rotating customer sessions, but mobile bearer-token routes are not integrated or deployed
 - Mobile build: Flutter analyze and Android debug APK CI succeeded on 2026-12-03
 - Base path: `/api/v1`
 - Transport: HTTPS in deployed environments
