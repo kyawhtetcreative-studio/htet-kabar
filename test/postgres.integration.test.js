@@ -451,6 +451,55 @@ test('PostgreSQL order and manual payment workflow', {
     assert.equal(accountUpdatedEvent.after_state.account_number_last4, updatedAccountNumber.slice(-4));
     assert.equal(Object.hasOwn(accountUpdatedEvent.after_state, 'account_number'), false);
 
+    const customerOwnedOrder = await api('/api/customer/orders', {
+      method: 'POST',
+      cookie: customerCookie,
+      body: {
+        phone,
+        serviceId,
+        packageName: 'Integration Package',
+        brief: 'Verify authenticated customer ownership and database-derived price.'
+      }
+    });
+    assert.equal(customerOwnedOrder.response.status, 201, customerOwnedOrder.raw);
+    orderCodes.push(customerOwnedOrder.data.order_code);
+    const ownedOrderRow = await pool.query(
+      'SELECT customer_id,price FROM orders WHERE order_code=$1',
+      [customerOwnedOrder.data.order_code]
+    );
+    assert.equal(ownedOrderRow.rows[0].customer_id, customerId);
+    assert.equal(Number(ownedOrderRow.rows[0].price), 12345);
+    const customerOrderList = await api('/api/customer/orders', { cookie: customerCookie });
+    assert.equal(customerOrderList.response.status, 200);
+    assert.ok(customerOrderList.data.some(item => item.order_code === customerOwnedOrder.data.order_code));
+    const bearerOrderList = await api('/api/customer/orders', {
+      headers: { Authorization: 'Bearer ' + customerToken }
+    });
+    assert.equal(bearerOrderList.response.status, 200, bearerOrderList.raw);
+    assert.ok(bearerOrderList.data.some(item => item.order_code === customerOwnedOrder.data.order_code));
+
+    const customerPayment = await api('/api/customer/orders/' + customerOwnedOrder.data.order_code + '/payment', {
+      method: 'POST',
+      cookie: customerCookie,
+      body: {
+        method,
+        reference: 'CI-CUSTOMER-' + suffix,
+        referenceLast6: '654321',
+        paidDate: new Date().toISOString().slice(0, 10),
+        paidTime: '12:35'
+      }
+    });
+    assert.equal(customerPayment.response.status, 201, customerPayment.raw);
+    const customerAdminPayments = await api('/api/admin/payments', { cookie });
+    const customerPendingPayment = customerAdminPayments.data.find(item => item.order_code === customerOwnedOrder.data.order_code);
+    assert.ok(customerPendingPayment);
+    assert.equal(customerPendingPayment.status, 'pending');
+    const customerManualReview = await api('/api/admin/payments/' + customerPendingPayment.id + '/review', {
+      method: 'PATCH', cookie, body: { status: 'rejected', note: 'Customer API manual review test.' }
+    });
+    assert.equal(customerManualReview.response.status, 200, customerManualReview.raw);
+    assert.equal(customerManualReview.data.status, 'rejected');
+
     const order = await api('/api/orders', {
       method: 'POST',
       body: {
