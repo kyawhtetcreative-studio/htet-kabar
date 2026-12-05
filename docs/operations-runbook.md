@@ -8,7 +8,7 @@ This runbook documents safe deployment, database, backup, and recovery procedure
 - Database: `htet_kabar_db`, PostgreSQL 18, Oregon, Free plan.
 - The web service deploys from `main` and has automatic deploys enabled.
 - The Oregon web service `htet-kabar` is on the Free plan, deploys `main` automatically, and still uses build command `npm install`, start command `npm run start`, and no configured health-check path. Its latest deployment remains the older live commit `29a4ab4`; the later 2026-11-21 attempts are `update_failed`.
-- The database is marked available; its external IP allowlist is empty.
+- The database is marked available; its external IP allowlist has one restricted /32 entry (rechecked 2026-12-05). The hosted Render MCP connection is not on that allowlist.
 - The Free database is scheduled to expire on **2026-12-21**. Treat this as a hard migration/backup deadline.
 - The existing service is public; the database should not be made publicly reachable.
 
