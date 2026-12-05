@@ -61,7 +61,7 @@ The command never prints environment values. A pass only confirms configuration 
 ## Database access and allowlist
 
 - Application-to-database traffic should use the Internal Database URL from the Render service in the same region.
-- The database external IP allowlist is empty. The hosted Render MCP connection cannot reach it because its source IP is not currently allowlistable.
+- The database external IP allowlist currently contains one restricted /32 entry (rechecked 2026-12-05); the hosted Render MCP connection still cannot reach it. Do not broaden the allowlist to 0.0.0.0/0. The hosted Render MCP connection cannot reach it because its source IP is not currently allowlistable.
 - Do **not** set the database allowlist to `0.0.0.0/0`.
 - For a local Windows backup, use the External Database URL only in an untracked local `.env`, and allowlist only the computer's current public IPv4 address as a `/32` temporarily. Remove that temporary entry after the backup. Alternatively, run the Render MCP connection locally from an allowlisted machine.
 - Never print connection URLs in terminal output or commit a real `.env`.
@@ -174,3 +174,25 @@ Gemini AI and n8n integration, agent permissions, tool execution, and the Admin 
 - The state and verifier cookies are cleared on every callback path, including denied or malformed callbacks. The callback response is marked `Cache-Control: no-store`.
 - Keep Google client credentials in Render environment variables. Never put the verifier, authorization code, client secret, or access token in logs or URLs.
 - PKCE supplements the existing one-time state cookie; it does not replace state validation.
+
+
+## Live status recheck (2026-12-05)
+
+The following facts were rechecked against the Render workspace on 2026-12-05. This section supersedes older status observations above where they differ:
+
+- The existing htet-kabar Node web service is still on the Oregon Free plan, deploys main automatically, and remains unsuspended. Its configured build command is npm install, start command is npm run start, and its health-check path is unset.
+- The latest deployment attempts are still failing. On 2026-12-04, commits b71055e and 24ac988 built successfully, but the application exited during startup. Logs explicitly state that DATABASE_URL and JWT_SECRET are not configured.
+- The application then entered static-preview mode and logged that it was listening on port 10000, but Render subsequently reported a port-scan timeout. Treat the service as unavailable for database-backed customer/admin operations; do not treat a static preview or a health endpoint from an older deployment as production readiness.
+- The last deployment marked live is still commit 29a4ab4 from 2026-11-20. No deployment was triggered by this status check.
+- The PostgreSQL 18 database htet_kabar_db remains available in Oregon on the Free plan and expires on 2026-12-21 04:26 UTC. Its external IP allowlist has one restricted /32 entry; the hosted Render MCP connection still cannot connect because its source is not allowed. Keep the database private. Use the Render service's same-region Internal Database URL for application traffic.
+- GitHub Actions run [#154](https://github.com/kyawhtetcreative-studio/htet-kabar/actions/runs/47033879584) for the current PR head completed successfully. This verifies CI against ephemeral PostgreSQL, not the Render database.
+- A GitHub Advanced Security review comment dated 2026-12-03 reports more than 20 potential CodeQL findings in the PR. The individual alerts have not yet been retrieved and triaged. Do not interpret the comment as proof that every finding is exploitable, but keep security review open and do not release until each alert is dispositioned.
+- The Render build log reported 'found 0 vulnerabilities' for the dependency install on 2026-12-04. This is an npm install audit result only; it does not replace CodeQL review, application security testing, or a production security assessment.
+
+### Current required owner actions
+
+1. In the Render service Environment page, configure the existing database's Internal Database URL as DATABASE_URL and a private random JWT_SECRET of at least 32 characters. Do not paste either value into chat or Git.
+2. Confirm an existing admin account or perform the documented first-time admin setup securely. Do not reset an existing password as part of this work.
+3. Decide on a paid PostgreSQL plan or a controlled migration before the 2026-12-21 expiry. Take an encrypted backup and verify a restore against a separate test database before relying on this database for real customer/order/payment records.
+4. Review and disposition every CodeQL alert before merging.
+5. After the owner approves the release window, configure the existing service to use npm ci, npm start, and health check /api/health; verify the exact release commit and live database-backed health response. Do not apply the repository's Singapore Blueprint to the existing Oregon resources.
