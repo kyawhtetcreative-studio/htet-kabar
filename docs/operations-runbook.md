@@ -61,7 +61,7 @@ The command never prints environment values. A pass only confirms configuration 
 ## Database access and allowlist
 
 - Application-to-database traffic should use the Internal Database URL from the Render service in the same region.
-- The database external IP allowlist currently contains one restricted /32 entry (rechecked 2026-12-05); the hosted Render MCP connection still cannot reach it. Do not broaden the allowlist to 0.0.0.0/0. The hosted Render MCP connection cannot reach it because its source IP is not currently allowlistable.
+- The database external IP allowlist currently contains one restricted /32 entry (rechecked 2026-12-05); the hosted Render MCP connection still cannot reach it. Do not broaden the allowlist to 0.0.0.0/0.
 - Do **not** set the database allowlist to `0.0.0.0/0`.
 - For a local Windows backup, use the External Database URL only in an untracked local `.env`, and allowlist only the computer's current public IPv4 address as a `/32` temporarily. Remove that temporary entry after the backup. Alternatively, run the Render MCP connection locally from an allowlisted machine.
 - Never print connection URLs in terminal output or commit a real `.env`.
