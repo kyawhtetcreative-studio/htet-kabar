@@ -60,27 +60,38 @@ function cookieOpts(maxAge){return `HttpOnly; SameSite=Lax; Path=/; Max-Age=${ma
 app.get('/auth/google/start',customerAuthLimit,(req,res)=>{
  if(!process.env.GOOGLE_CLIENT_ID||!process.env.GOOGLE_CLIENT_SECRET||!process.env.GOOGLE_REDIRECT_URI)return res.status(503).send('Google Login ကို Admin က OAuth Credentials ထည့်ပြီးမှ ဖွင့်နိုင်ပါမည်။');
  const state=require('node:crypto').randomBytes(24).toString('hex');
- res.setHeader('Set-Cookie',`hk_oauth_state=${state}; ${cookieOpts(600)}`);
- const params=new URLSearchParams({client_id:process.env.GOOGLE_CLIENT_ID,redirect_uri:process.env.GOOGLE_REDIRECT_URI,response_type:'code',scope:'openid email profile',state,prompt:'select_account'});
+ const {verifier,challenge}=require('./lib/google-oauth').createPkcePair();
+ res.setHeader('Set-Cookie',[
+  `hk_oauth_state=${state}; ${cookieOpts(600)}`,
+  `hk_oauth_verifier=${verifier}; ${cookieOpts(600)}`
+ ]);
+ const params=new URLSearchParams({client_id:process.env.GOOGLE_CLIENT_ID,redirect_uri:process.env.GOOGLE_REDIRECT_URI,response_type:'code',scope:'openid email profile',state,code_challenge:challenge,code_challenge_method:'S256',prompt:'select_account'});
  res.redirect('https://accounts.google.com/o/oauth2/v2/auth?'+params.toString());
 });
 app.get('/auth/google/callback',customerAuthLimit,async(req,res)=>{
- const state=String(req.query.state||''),saved=req.cookies.hk_oauth_state||'',code=String(req.query.code||'');
- const cookieHeaders=[`hk_oauth_state=; ${cookieOpts(0)}`];
- if(!state||!saved||state!==saved||!code)return res.redirect('/?login=failed');
+ const {safeEqual}=require('./lib/google-oauth');
+ const state=String(req.query.state||''),saved=req.cookies.hk_oauth_state||'';
+ const verifier=req.cookies.hk_oauth_verifier||'',code=String(req.query.code||'');
+ const clearCookies=[
+  `hk_oauth_state=; ${cookieOpts(0)}`,
+  `hk_oauth_verifier=; ${cookieOpts(0)}`
+ ];
+ const fail=()=>{res.setHeader('Set-Cookie',clearCookies);res.setHeader('Cache-Control','no-store');return res.redirect('/?login=failed');};
+ if(!state||!saved||!safeEqual(state,saved)||!verifier||!code)return fail();
  try{
-  const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code,client_id:process.env.GOOGLE_CLIENT_ID,client_secret:process.env.GOOGLE_CLIENT_SECRET,redirect_uri:process.env.GOOGLE_REDIRECT_URI,grant_type:'authorization_code'})});
-  if(!tokenResponse.ok)return res.redirect('/?login=failed');
+  const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code,client_id:process.env.GOOGLE_CLIENT_ID,client_secret:process.env.GOOGLE_CLIENT_SECRET,redirect_uri:process.env.GOOGLE_REDIRECT_URI,grant_type:'authorization_code',code_verifier:verifier})});
+  if(!tokenResponse.ok)return fail();
   const tokens=await tokenResponse.json();
   const userResponse=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:'Bearer '+tokens.access_token}});
-  if(!userResponse.ok)return res.redirect('/?login=failed');
+  if(!userResponse.ok)return fail();
   const profile=await userResponse.json();
-  if(!profile.sub||!profile.email||profile.email_verified!==true)return res.redirect('/?login=failed');
+  if(!profile.sub||!profile.email||profile.email_verified!==true)return fail();
   const customer=(await pool.query('INSERT INTO customers(provider,provider_id,email,name,avatar_url) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,provider_id) DO UPDATE SET email=EXCLUDED.email,name=EXCLUDED.name,avatar_url=EXCLUDED.avatar_url,last_login_at=now() RETURNING id,provider,email,name,avatar_url',[ 'google',String(profile.sub),String(profile.email).toLowerCase(),String(profile.name||''),String(profile.picture||'')])).rows[0];
   const token=jwt.sign({customerId:customer.id,provider:customer.provider,email:customer.email},SECRET,{expiresIn:'7d'});
-  cookieHeaders.push(`hk_customer=${encodeURIComponent(token)}; ${cookieOpts(604800)}`);res.setHeader('Set-Cookie',cookieHeaders);
+  res.setHeader('Set-Cookie',[...clearCookies,`hk_customer=${encodeURIComponent(token)}; ${cookieOpts(604800)}`]);
+  res.setHeader('Cache-Control','no-store');
   res.redirect('/?login=success');
- }catch(e){res.redirect('/?login=failed');}
+ }catch(e){return fail();}
 });
 function requireCustomer(req,res,next){const token=req.cookies.hk_customer;if(!token)return res.status(401).json({error:'Customer login ဝင်ရန်လိုအပ်ပါသည်။'});try{req.customer=jwt.verify(token,SECRET);next();}catch{return res.status(401).json({error:'Customer session သက်တမ်းကုန်ပါပြီ။'});}}
 app.get('/api/customer/me',requireCustomer,async(req,res)=>{try{const c=(await pool.query('SELECT id,provider,email,name,avatar_url FROM customers WHERE id=$1',[req.customer.customerId])).rows[0];if(!c)return res.status(401).json({error:'Customer account မတွေ့ပါ။'});res.setHeader('Cache-Control','no-store');res.json(c);}catch{res.status(500).json({error:'Customer account ရယူမရပါ။'});}});
