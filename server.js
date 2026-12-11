@@ -7,6 +7,7 @@ const jwt=require('jsonwebtoken');
 const {Pool}=require('pg');
 const helmet=require('helmet');
 const {rateLimit}=require('express-rate-limit');
+const {parseCookieHeader}=require('./lib/cookies');
 
 const app=express();
 // Render terminates TLS at one trusted reverse proxy; this also makes IP-based rate limits reliable.
@@ -23,7 +24,7 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:databaseSslOp
 app.use(helmet({contentSecurityPolicy:false}));
 app.use(express.json({limit:'2mb'}));
 app.use(express.static(path.join(__dirname,'public')));
-app.use((req,res,next)=>{req.cookies={};for(const item of (req.headers.cookie||'').split(';')){const [k,...v]=item.trim().split('=');if(k)req.cookies[k]=decodeURIComponent(v.join('='));}next();});
+app.use((req,res,next)=>{req.cookies=parseCookieHeader(req.headers.cookie);next();});
 const loginLimit=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'Login ကြိုးစားမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
 const orderTrackLimit=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false,message:{error:'Order စစ်ဆေးမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
 const healthLimit=rateLimit({windowMs:60*1000,limit:30,standardHeaders:true,legacyHeaders:false,message:{error:'Health check requests limited.'}});
