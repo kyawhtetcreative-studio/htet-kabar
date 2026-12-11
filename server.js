@@ -7,6 +7,7 @@ const jwt=require('jsonwebtoken');
 const {Pool}=require('pg');
 const helmet=require('helmet');
 const {rateLimit}=require('express-rate-limit');
+const {parseCookieHeader}=require('./lib/cookies');
 
 const app=express();
 // Render terminates TLS at one trusted reverse proxy; this also makes IP-based rate limits reliable.
@@ -23,9 +24,10 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:databaseSslOp
 app.use(helmet({contentSecurityPolicy:false}));
 app.use(express.json({limit:'2mb'}));
 app.use(express.static(path.join(__dirname,'public')));
-app.use((req,res,next)=>{req.cookies={};for(const item of (req.headers.cookie||'').split(';')){const [k,...v]=item.trim().split('=');if(k)req.cookies[k]=decodeURIComponent(v.join('='));}next();});
+app.use((req,res,next)=>{req.cookies=parseCookieHeader(req.headers.cookie);next();});
 const loginLimit=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'Login ကြိုးစားမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
 const orderTrackLimit=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false,message:{error:'Order စစ်ဆေးမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
+const healthLimit=rateLimit({windowMs:60*1000,limit:30,standardHeaders:true,legacyHeaders:false,message:{error:'Health check requests limited.'}});
 const seed=[
 {name:'ဂရပ်ဖစ်ဒီဇိုင်း',slug:'graphic-design',icon:'✦',description:'Logo၊ Poster၊ Banner၊ Social Media Design၊ Branding နှင့် ကြော်ငြာဒီဇိုင်းများ။',packages:[{name:'Basic Design',price:25000,description:'ဒီဇိုင်းတစ်ခု၊ ပြင်ဆင်မှု ၂ ကြိမ်'},{name:'Standard Design',price:50000,description:'ဒီဇိုင်း ၂ မျိုး၊ ပြင်ဆင်မှု ၃ ကြိမ်'},{name:'Premium Design',price:100000,description:'Premium creative နှင့် source file'}]},
 {name:'Telegram ဝန်ဆောင်မှု',slug:'telegram-service',icon:'✈',description:'Telegram setup၊ channel/group စီမံမှုနှင့် အသုံးပြုမှုအကူအညီ။',packages:[{name:'Basic Support',price:15000,description:'အခြေခံ setup အကူအညီ'},{name:'Channel Setup',price:30000,description:'Channel setup နှင့် အခြေခံပြင်ဆင်မှု'}]},
@@ -56,40 +58,60 @@ function publicService(s){return {...s,packages:typeof s.packages==='string'?JSO
 
 // Customer Google OAuth (credentials are supplied only through deployment environment variables)
 const customerAuthLimit=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false});
-function cookieOpts(maxAge){return `HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${process.env.NODE_ENV==='production'?'; Secure':''}`;}
+function cookieOpts(maxAge){return `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;}
 app.get('/auth/google/start',customerAuthLimit,(req,res)=>{
  if(!process.env.GOOGLE_CLIENT_ID||!process.env.GOOGLE_CLIENT_SECRET||!process.env.GOOGLE_REDIRECT_URI)return res.status(503).send('Google Login ကို Admin က OAuth Credentials ထည့်ပြီးမှ ဖွင့်နိုင်ပါမည်။');
  const state=require('node:crypto').randomBytes(24).toString('hex');
- res.setHeader('Set-Cookie',`hk_oauth_state=${state}; ${cookieOpts(600)}`);
- const params=new URLSearchParams({client_id:process.env.GOOGLE_CLIENT_ID,redirect_uri:process.env.GOOGLE_REDIRECT_URI,response_type:'code',scope:'openid email profile',state,prompt:'select_account'});
+ const {verifier,challenge}=require('./lib/google-oauth').createPkcePair();
+ res.setHeader('Set-Cookie',[
+  `hk_oauth_state=${state}; ${cookieOpts(600)}`,
+  `hk_oauth_verifier=${verifier}; ${cookieOpts(600)}`
+ ]);
+ const params=new URLSearchParams({client_id:process.env.GOOGLE_CLIENT_ID,redirect_uri:process.env.GOOGLE_REDIRECT_URI,response_type:'code',scope:'openid email profile',state,code_challenge:challenge,code_challenge_method:'S256',prompt:'select_account'});
  res.redirect('https://accounts.google.com/o/oauth2/v2/auth?'+params.toString());
 });
 app.get('/auth/google/callback',customerAuthLimit,async(req,res)=>{
- const state=String(req.query.state||''),saved=req.cookies.hk_oauth_state||'',code=String(req.query.code||'');
- const cookieHeaders=[`hk_oauth_state=; ${cookieOpts(0)}`];
- if(!state||!saved||state!==saved||!code)return res.redirect('/?login=failed');
+ const {safeEqual}=require('./lib/google-oauth');
+ const state=String(req.query.state||''),saved=req.cookies.hk_oauth_state||'';
+ const verifier=req.cookies.hk_oauth_verifier||'',code=String(req.query.code||'');
+ const clearCookies=[
+  `hk_oauth_state=; ${cookieOpts(0)}`,
+  `hk_oauth_verifier=; ${cookieOpts(0)}`
+ ];
+ const fail=()=>{res.setHeader('Set-Cookie',clearCookies);res.setHeader('Cache-Control','no-store');return res.redirect('/?login=failed');};
+ if(!state||!saved||!safeEqual(state,saved)||!verifier||!code)return fail();
  try{
-  const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code,client_id:process.env.GOOGLE_CLIENT_ID,client_secret:process.env.GOOGLE_CLIENT_SECRET,redirect_uri:process.env.GOOGLE_REDIRECT_URI,grant_type:'authorization_code'})});
-  if(!tokenResponse.ok)return res.redirect('/?login=failed');
+  const tokenResponse=await fetch('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({code,client_id:process.env.GOOGLE_CLIENT_ID,client_secret:process.env.GOOGLE_CLIENT_SECRET,redirect_uri:process.env.GOOGLE_REDIRECT_URI,grant_type:'authorization_code',code_verifier:verifier})});
+  if(!tokenResponse.ok)return fail();
   const tokens=await tokenResponse.json();
   const userResponse=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:'Bearer '+tokens.access_token}});
-  if(!userResponse.ok)return res.redirect('/?login=failed');
+  if(!userResponse.ok)return fail();
   const profile=await userResponse.json();
-  if(!profile.sub||!profile.email||profile.email_verified!==true)return res.redirect('/?login=failed');
+  if(!profile.sub||!profile.email||profile.email_verified!==true)return fail();
   const customer=(await pool.query('INSERT INTO customers(provider,provider_id,email,name,avatar_url) VALUES($1,$2,$3,$4,$5) ON CONFLICT(provider,provider_id) DO UPDATE SET email=EXCLUDED.email,name=EXCLUDED.name,avatar_url=EXCLUDED.avatar_url,last_login_at=now() RETURNING id,provider,email,name,avatar_url',[ 'google',String(profile.sub),String(profile.email).toLowerCase(),String(profile.name||''),String(profile.picture||'')])).rows[0];
   const token=jwt.sign({customerId:customer.id,provider:customer.provider,email:customer.email},SECRET,{expiresIn:'7d'});
-  cookieHeaders.push(`hk_customer=${encodeURIComponent(token)}; ${cookieOpts(604800)}`);res.setHeader('Set-Cookie',cookieHeaders);
+  res.setHeader('Set-Cookie',[...clearCookies,`hk_customer=${encodeURIComponent(token)}; ${cookieOpts(604800)}`]);
+  res.setHeader('Cache-Control','no-store');
   res.redirect('/?login=success');
- }catch(e){res.redirect('/?login=failed');}
+ }catch(e){return fail();}
 });
 function requireCustomer(req,res,next){const token=req.cookies.hk_customer;if(!token)return res.status(401).json({error:'Customer login ဝင်ရန်လိုအပ်ပါသည်။'});try{req.customer=jwt.verify(token,SECRET);next();}catch{return res.status(401).json({error:'Customer session သက်တမ်းကုန်ပါပြီ။'});}}
 app.get('/api/customer/me',requireCustomer,async(req,res)=>{try{const c=(await pool.query('SELECT id,provider,email,name,avatar_url FROM customers WHERE id=$1',[req.customer.customerId])).rows[0];if(!c)return res.status(401).json({error:'Customer account မတွေ့ပါ။'});res.setHeader('Cache-Control','no-store');res.json(c);}catch{res.status(500).json({error:'Customer account ရယူမရပါ။'});}});
 app.post('/api/customer/logout',sameOrigin,(req,res)=>{res.setHeader('Set-Cookie',`hk_customer=; ${cookieOpts(0)}`);res.setHeader('Cache-Control','no-store');res.json({ok:true});});
 
-app.get('/api/health',async(req,res)=>{\n try{await pool.query('SELECT 1');res.set('Cache-Control','no-store');res.json({ok:true,app:'HTET KABAR',stage:'backend-foundation',database:'connected'});}\n catch{res.set('Cache-Control','no-store');res.status(503).json({ok:false,app:'HTET KABAR',stage:'backend-foundation',database:'unavailable'});}\n});
+app.get('/api/health',healthLimit,async(req,res)=>{
+ try{
+  await pool.query('SELECT 1');
+  res.set('Cache-Control','no-store');
+  res.json({ok:true,app:'HTET KABAR',stage:'backend-foundation',database:'connected'});
+ }catch{
+  res.set('Cache-Control','no-store');
+  res.status(503).json({ok:false,app:'HTET KABAR',stage:'backend-foundation',database:'unavailable'});
+ }
+});
 app.get('/api/services',async(req,res)=>{try{const result=await pool.query('SELECT * FROM services WHERE active=true ORDER BY id');res.json(result.rows.map(publicService));}catch(e){res.status(500).json({error:'Service စာရင်းရယူ၍မရပါ။'});}});
-app.post('/api/admin/login',sameOrigin,loginLimit,async(req,res)=>{try{const email=String(req.body.email||'').trim().toLowerCase(),password=String(req.body.password||'');if(!email||!password)return res.status(400).json({error:'Email နှင့် Password ဖြည့်ပါ။'});const admin=(await pool.query('SELECT * FROM admins WHERE lower(btrim(email))=$1',[email])).rows[0];if(!admin||!(await bcrypt.compare(password,admin.password_hash)))return res.status(401).json({error:'Email သို့မဟုတ် Password မှားနေပါသည်။'});const token=jwt.sign({adminId:admin.id,email:admin.email},SECRET,{expiresIn:'8h'});res.setHeader('Set-Cookie',`hk_admin=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800${process.env.NODE_ENV==='production'?'; Secure':''}`);res.json({ok:true,email:admin.email});}catch(e){res.status(500).json({error:'Login လုပ်၍မရပါ။'});}});
-app.post('/api/admin/logout',sameOrigin,(req,res)=>{res.setHeader('Set-Cookie',`hk_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${process.env.NODE_ENV==='production'?'; Secure':''}`);res.setHeader('Cache-Control','no-store');res.json({ok:true});});
+app.post('/api/admin/login',sameOrigin,loginLimit,async(req,res)=>{try{const email=String(req.body.email||'').trim().toLowerCase(),password=String(req.body.password||'');if(!email||!password)return res.status(400).json({error:'Email နှင့် Password ဖြည့်ပါ။'});const admin=(await pool.query('SELECT * FROM admins WHERE lower(btrim(email))=$1',[email])).rows[0];if(!admin||!(await bcrypt.compare(password,admin.password_hash)))return res.status(401).json({error:'Email သို့မဟုတ် Password မှားနေပါသည်။'});const token=jwt.sign({adminId:admin.id,email:admin.email},SECRET,{expiresIn:'8h'});res.setHeader('Set-Cookie',`hk_admin=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800`);res.json({ok:true,email:admin.email});}catch(e){res.status(500).json({error:'Login လုပ်၍မရပါ။'});}});
+app.post('/api/admin/logout',sameOrigin,(req,res)=>{res.setHeader('Set-Cookie',`hk_admin=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`);res.setHeader('Cache-Control','no-store');res.json({ok:true});});
 app.get('/api/admin/me',requireAdmin,(req,res)=>res.json({ok:true,email:req.admin.email}));
 app.get('/api/admin/services',requireAdmin,async(req,res)=>{try{res.json((await pool.query('SELECT * FROM services ORDER BY id')).rows.map(publicService));}catch{res.status(500).json({error:'Admin service list မရပါ။'});}});
 app.post('/api/admin/services',requireAdmin,sameOrigin,async(req,res)=>{const {name,slug,icon,description,active,packages}=req.body||{};if(!name||!slug||!description||!Array.isArray(packages))return res.status(400).json({error:'အမည်၊ slug၊ ဖော်ပြချက်၊ package များ ဖြည့်ပါ။'});if(packages.some(p=>!p.name||!Number.isFinite(Number(p.price))||Number(p.price)<0))return res.status(400).json({error:'Package ဈေးနှုန်း မမှန်ပါ။'});try{const r=await pool.query('INSERT INTO services(name,slug,icon,description,active,packages) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[name.trim(),slug.trim(),icon||'✦',description.trim(),active!==false,JSON.stringify(packages)]);res.status(201).json(publicService(r.rows[0]));}catch{res.status(409).json({error:'Slug ထပ်နေခြင်း သို့မဟုတ် သိမ်းဆည်းမှု မအောင်မြင်ပါ။'});}});
