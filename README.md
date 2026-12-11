@@ -19,18 +19,32 @@ Burmese-language digital services catalog, customer order/payment submission, tr
 6. Run `npm ci`, then `npm start`.
 7. Open `http://localhost:10000` (or the configured `PORT`). Admin control panel: `/admin`.
 
-## Render deployment (Blueprint recommended)
-- A root `render.yaml` now defines a Node web service and PostgreSQL database in Singapore, connected with Render's database reference.
-- Build command: `npm ci`; start command: `npm start`; health check: `/api/health`.
-- The Blueprint generates `JWT_SECRET` and prompts for `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Use a strong admin password with at least 12 characters. Never commit secrets.
-- Automatic deploys are disabled in the Blueprint; deploy from the Render Dashboard after reviewing changes.
-- To deploy: Render Dashboard → **New → Blueprint** → connect this repo and `main` → review the resources and environment values → **Deploy Blueprint**.
-- This Blueprint uses Free plans for a demo/testing setup. Render Free Postgres expires after 30 days and has no backups; do not store production customer/order/payment data there. For production, select a paid database plan and set up/verify backups before launch.
-- The Blueprint does not confirm that a service is already deployed or provide a live URL until the user deploys it.
+## Existing Render deployment (read before changing infrastructure)
 
-Manual alternative:
-- Create a Node Web Service (not a Static Site), build command `npm ci`, start command `npm start`, attach PostgreSQL, and set the same environment variables.
-- Use HTTPS in production. Never commit secrets or put credentials in screenshots.
+The repository is connected to an **already-created Render Web Service**. Do not follow the Blueprint instructions below as if they update that service.
+
+- Existing service: `htet-kabar` — [Render service dashboard](https://dashboard.render.com/web/srv-dbvcqphsrm7s73c406gg)
+- Public service URL: https://htet-kabar.onrender.com
+- Git branch: `main`; automatic deploy on commit is enabled. Merging/pushing to `main` can therefore start a production deployment.
+- Region: Oregon; service plan: Free.
+- Current service build command: `npm install`; start command: `npm run start`.
+- The existing service currently has no Render health-check path configured. Set `/api/health` only after the health route has been fixed and verified in the exact release commit.
+- The connected PostgreSQL instance is a separate existing Oregon resource. Its Free instance is scheduled to expire on **2026-12-21**; confirm its current state and plan in the [database dashboard](https://dashboard.render.com/d/dpg-dc0hr0ks728c73aat6k0-a).
+- Latest application logs inspected on 2026-12-11 showed the service starting in static-preview mode because `DATABASE_URL` and `JWT_SECRET` were missing. API/database features must be treated as unavailable until a live health check proves otherwise.
+
+### Critical: do not create a second stack accidentally
+
+The root `render.yaml` currently describes a **different Singapore web service and database**. It does not describe the existing Oregon service above. Do not select **New → Blueprint** for this repository unless a separate Singapore stack is intentionally required and its cost/data implications have been reviewed.
+
+### Safe production recovery sequence
+
+1. **Back up first.** Before changing environment variables, running migrations, or deploying backend integration, create a PostgreSQL custom-format backup (`pg_dump -Fc`), validate it with `pg_restore --list`, and rehearse a restore into a separate non-production database.
+2. The current database external IP allowlist was reported empty. For a local backup, allow only the backup computer's current public IPv4 as a temporary `/32`; never use `0.0.0.0/0`. Remove the temporary entry after the backup. Prefer the existing service's internal database URL for app-to-database traffic in the same region.
+3. If the backup/restore rehearsal succeeds and the database plan/retention is suitable, configure `DATABASE_URL` and a newly generated private `JWT_SECRET` (at least 32 characters) in the existing service's Render Environment. Set `NODE_ENV=production`. Configure `ADMIN_EMAIL` and `ADMIN_PASSWORD` only for the intended initial admin bootstrap; use the documented admin setup/reset command for later password changes.
+4. Review the exact GitHub commit that Render will deploy. Because auto-deploy is enabled on `main`, do not merge a PR until its CI, security review, database compatibility, and deployment impact are accepted.
+5. After deployment, verify `/api/health` returns HTTP 200 with the database connected, then test admin login, service/catalog reads, a test customer order, payment submission, manual admin approval/rejection, and customer tracking using test data only.
+
+Never paste database URLs, passwords, OAuth secrets, or JWT secrets into chat, GitHub issues, source files, or screenshots. Do not broaden database network access to all IP addresses.
 
 ## Admin
 - Admin URL: `/admin`
@@ -75,7 +89,6 @@ The server does not contain a default password and never prints one.
 - `setup` creates the account only when it does not already exist. `reset` changes only that account's password hash.
 - A password must contain at least 12 characters. Keep `ADMIN_PASSWORD` in environment/secrets, not in source files or SQL.
 - Existing startup seeding creates an account only when `ADMIN_EMAIL` and `ADMIN_PASSWORD` are configured; it does not reset an existing account.
-
 
 ## Customer Google OAuth Login
 - Customer sign-in is implemented with Google OAuth authorization code flow; Google login remains disabled until the OAuth credentials are configured in Render.
