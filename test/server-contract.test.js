@@ -5,7 +5,7 @@ const path = require('node:path');
 
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
-test('cookie parsing tolerates malformed percent encoding without bypassing auth', () => {
+  assert.ok(server.includes('try{req.cookies[k]=decodeURIComponent(v.join(\'=\'));}catch'), 'cookie decode must be guarded');
   assert.match(server, /try\s*\{\s*req\.cookies\[k\]\s*=\s*decodeURIComponent\(v\.join\('=\'\)\);\s*\}\s*catch/);
   assert.match(server, /function requireAdmin\(req,res,next\)/);
   assert.match(server, /jwt\.verify\(token,SECRET\)/);
