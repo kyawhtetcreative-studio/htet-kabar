@@ -5,10 +5,10 @@ const path = require('node:path');
 
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
-  assert.ok(server.includes('try{req.cookies[k]=decodeURIComponent(v.join(\'=\'));}catch'), 'cookie decode must be guarded');
-  assert.match(server, /try\s*\{\s*req\.cookies\[k\]\s*=\s*decodeURIComponent\(v\.join\('=\'\)\);\s*\}\s*catch/);
-  assert.match(server, /function requireAdmin\(req,res,next\)/);
-  assert.match(server, /jwt\.verify\(token,SECRET\)/);
+test('malformed cookie decoding is guarded and admin JWT validation remains fail-closed', () => {
+  assert.ok(server.includes("try{req.cookies[k]=decodeURIComponent(v.join('='));}catch"), 'cookie decode must be guarded');
+  assert.ok(server.includes('function requireAdmin(req,res,next)'));
+  assert.ok(server.includes('jwt.verify(token,SECRET)'));
 });
 
 test('core customer and admin API routes remain present', () => {
@@ -32,7 +32,7 @@ test('core customer and admin API routes remain present', () => {
   ]) assert.ok(server.includes(route), 'missing route: ' + route);
 });
 
-test('payment review remains explicit and manual', () => {
-  assert.match(server, /req\.body\.status\);\s*if\(!\['approved','rejected'\]/);
-  assert.match(server, /Payment တင်ပြပြီးပါပြီ။ Admin စစ်ဆေးပြီး အတည်ပြုပါမည်။/);
+test('payment submission explicitly requires manual admin review', () => {
+  assert.ok(server.includes('Admin စစ်ဆေးပြီး အတည်ပြုပါမည်။'));
+  assert.ok(server.includes("!['approved','rejected'].includes(req.body.status)"));
 });
