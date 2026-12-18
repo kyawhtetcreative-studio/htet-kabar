@@ -23,7 +23,7 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:databaseSslOp
 app.use(helmet({contentSecurityPolicy:false}));
 app.use(express.json({limit:'2mb'}));
 app.use(express.static(path.join(__dirname,'public')));
-app.use((req,res,next)=>{req.cookies={};for(const item of (req.headers.cookie||'').split(';')){const [k,...v]=item.trim().split('=');if(k)req.cookies[k]=decodeURIComponent(v.join('='));}next();});
+app.use((req,res,next)=>{\n req.cookies={};\n try{\n  for(const item of (req.headers.cookie||'').split(';')){\n   const part=item.trim();if(!part)continue;\n   const eq=part.indexOf('=');if(eq<1)continue;\n   const key=part.slice(0,eq).trim();\n   if(!/^[A-Za-z0-9_-]{1,80}$/.test(key))continue;\n   const value=decodeURIComponent(part.slice(eq+1));\n   // Keep the first value for duplicate cookie names to avoid parser ambiguity.\n   if(!Object.prototype.hasOwnProperty.call(req.cookies,key))req.cookies[key]=value;\n  }\n }catch{req.cookies={};return res.status(400).json({error:'Cookie format မမှန်ပါ။'});}\n next();\n});
 const loginLimit=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'Login ကြိုးစားမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
 const orderTrackLimit=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false,message:{error:'Order စစ်ဆေးမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
 const seed=[
