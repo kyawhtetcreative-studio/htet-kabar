@@ -23,7 +23,20 @@ const pool=new Pool({connectionString:process.env.DATABASE_URL,ssl:databaseSslOp
 app.use(helmet({contentSecurityPolicy:false}));
 app.use(express.json({limit:'2mb'}));
 app.use(express.static(path.join(__dirname,'public')));
-app.use((req,res,next)=>{req.cookies={};for(const item of (req.headers.cookie||'').split(';')){const [k,...v]=item.trim().split('=');if(k)req.cookies[k]=decodeURIComponent(v.join('='));}next();});
+app.use((req,res,next)=>{
+ req.cookies=Object.create(null);
+ for(const item of (req.headers.cookie||'').split(';')){
+  const part=item.trim();if(!part)continue;
+  const i=part.indexOf('=');
+  if(i<=0)continue;
+  const key=part.slice(0,i).trim(),raw=part.slice(i+1);
+  if(!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(key))continue;
+  if(Object.prototype.hasOwnProperty.call(req.cookies,key))continue;
+  try{req.cookies[key]=decodeURIComponent(raw);}
+  catch{return res.status(400).json({error:'Cookie ပုံစံမမှန်ပါ။'});}
+ }
+ next();
+});
 const healthLimit=rateLimit({windowMs:60*1000,limit:120,standardHeaders:true,legacyHeaders:false,message:{error:'Health check request များလွန်းပါသည်။'}});
 const loginLimit=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:true,legacyHeaders:false,message:{error:'Login ကြိုးစားမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
 const orderTrackLimit=rateLimit({windowMs:15*60*1000,limit:20,standardHeaders:true,legacyHeaders:false,message:{error:'Order စစ်ဆေးမှုများလွန်းပါသည်။ ၁၅ မိနစ်အကြာ ပြန်ကြိုးစားပါ။'}});
