@@ -51,9 +51,11 @@ Manual alternative:
 - Admin orders/payments/settings: `GET /api/admin/orders`, `GET /api/admin/payments`, `PATCH /api/admin/orders/:id/status`, `PATCH /api/admin/payments/:id/review`, `GET/PUT /api/admin/site-settings`
 
 ## Validation
-- `npm run check` runs syntax checks for `server.js` and `public/app.js`.
-- GitHub Actions runs `npm ci` and `npm run check` on pushes and pull requests to `main`. A full lockfile is checked in so CI and local installs can use reproducible dependency versions.
-- Syntax checks are not a substitute for an end-to-end test against a configured PostgreSQL database and deployed service.
+- `npm run check` runs syntax checks for `server.js`, `public/app.js`, and `scripts/admin-account.js`.
+- `npm test` runs the Node.js built-in test suite (`node --test`). The cookie parser currently has focused tests for valid decoding, duplicate names, malformed percent encoding, prototype-like keys, and malformed segments.
+- GitHub Actions runs `npm ci`, `npm run check`, and `npm test` with read-only repository contents permission. A full lockfile is checked in for reproducible installs.
+- The `/api/health` endpoint is limited to 120 requests per IP per minute and returns HTTP 503 when the database check fails. It is a dependency check, not proof that order/payment workflows work end to end.
+- CI success does not replace integration tests against PostgreSQL or browser-based customer/admin tests.
 
 ## Operations / backup
 - Payment confirmation is manual: inspect the payment details in Admin and approve or reject; no automatic payment verification is claimed.
@@ -84,3 +86,19 @@ The server does not contain a default password and never prints one.
 - OAuth state is stored in a short-lived HttpOnly cookie and checked at callback. Email must be verified by Google. Customer sessions use HttpOnly, SameSite=Lax cookies, and Secure in production. Customer accounts are stored in PostgreSQL by provider ID.
 - Customer endpoints: `GET /api/customer/me`, `POST /api/customer/logout`. Google login start: `/auth/google/start`.
 - Facebook login is not included in this milestone; it requires a separate Meta app and OAuth setup.
+
+
+## Current production readiness (24 December 2026)
+
+- The connected Render web service is configured to deploy from `main`, but its latest available deploy records remain failed. Recent application logs show the static-preview fallback because `DATABASE_URL` and `JWT_SECRET` are not configured in that service.
+- The linked Render Postgres instance `htet_kabar_db` is suspended by billing after its Free-plan expiry on 21 December 2026. Its data has not been verified as recoverable, and no successful backup/restore has been confirmed.
+- Do not treat the static preview as an operational order/payment backend. Do not accept customer orders or payment claims until a persistent database is restored or migrated, the backend health check reports database connectivity, and an end-to-end test is completed.
+- Before reconnecting production, restore or migrate the database into a persistent PostgreSQL service, verify orders/payments/customers and service records, configure `DATABASE_URL`, `JWT_SECRET`, and a securely supplied admin password, then test admin login and the complete order/payment-review/tracking flow.
+- Render Free Postgres expires after 30 days and has no backups. It is for testing only; choose a production-appropriate database and verify an independent backup/restore process before storing real customer or payment records.
+
+## Security limitations to close before production
+
+- Cookie-authenticated write routes currently use same-origin `Origin` checks and SameSite cookies. A synchronizer/double-submit CSRF token has not yet been implemented; retain strict origin validation and add a CSRF token before enabling cross-site embedding or broad integrations.
+- Google OAuth currently checks a random state value stored in a short-lived HttpOnly cookie, but PKCE is not implemented. Configure Google credentials only after adding PKCE and validating redirect configuration.
+- Payment proof/reference submission is only a customer claim. A human administrator must inspect the transfer independently and approve or reject it; the application does not verify bank/mobile-wallet transfers automatically.
+- Keep `ADMIN_PASSWORD`, OAuth client secrets, database URLs, and `JWT_SECRET` only in a secret manager or provider environment settings. Never put them in source, issues, logs, or chat.
