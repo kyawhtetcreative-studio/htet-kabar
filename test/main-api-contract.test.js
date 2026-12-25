@@ -11,7 +11,8 @@ test('health route is present and uses a database probe with a 503 failure respo
   assert.match(server, /app\.get\('\/api\/health'/);
   assert.match(server, /pool\.query\('SELECT 1'\)/);
   assert.match(server, /status\(503\)/);
-  assert.doesNotMatch(server, /app\.get\('\/api\/health',[\s\S]{0,400}\\\\n/);
+  const health = server.slice(server.indexOf("app.get('/api/health'"), server.indexOf("app.get('/api/services'"));
+  assert.doesNotMatch(health, /\\n/, 'health handler must use real source newlines');
 });
 
 test('customer catalog, order submission, payment claim and tracking routes remain present', () => {
