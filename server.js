@@ -87,7 +87,8 @@ function requireCustomer(req,res,next){const token=req.cookies.hk_customer;if(!t
 app.get('/api/customer/me',requireCustomer,async(req,res)=>{try{const c=(await pool.query('SELECT id,provider,email,name,avatar_url FROM customers WHERE id=$1',[req.customer.customerId])).rows[0];if(!c)return res.status(401).json({error:'Customer account မတွေ့ပါ။'});res.setHeader('Cache-Control','no-store');res.json(c);}catch{res.status(500).json({error:'Customer account ရယူမရပါ။'});}});
 app.post('/api/customer/logout',sameOrigin,(req,res)=>{res.setHeader('Set-Cookie',`hk_customer=; ${cookieOpts(0)}`);res.setHeader('Cache-Control','no-store');res.json({ok:true});});
 
-app.get('/api/health',async(req,res)=>{
+const healthLimit=rateLimit({windowMs:60*1000,limit:120,standardHeaders:true,legacyHeaders:false,message:{error:'Health requests များလွန်းပါသည်။'}});
+app.get('/api/health',healthLimit,async(req,res)=>{
  try{await pool.query('SELECT 1');res.set('Cache-Control','no-store');res.json({ok:true,app:'HTET KABAR',stage:'backend-foundation',database:'connected'});}
  catch{res.set('Cache-Control','no-store');res.status(503).json({ok:false,app:'HTET KABAR',stage:'backend-foundation',database:'unavailable'});}
 });
